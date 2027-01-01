@@ -105,22 +105,25 @@ async function readZip(blob) {
   }
   return out;
 }
-// 從照片檔讀出原本的拍攝時間（EXIF），讀不到回傳 0
+// 從照片檔（JPG、HEIC）讀出原本的拍攝時間，讀不到回傳 0
 function exifTime(buf) {
-  try {
-    const d = new DataView(buf); if (d.getUint16(0) !== 0xffd8) return 0;
-    for (let p = 2; p + 4 < d.byteLength;) {
-      const mk = d.getUint16(p), len = d.getUint16(p + 2); if ((mk & 0xff00) !== 0xff00 || mk === 0xffda) return 0;
-      if (mk === 0xffe1 && d.getUint32(p + 4) === 0x45786966) {
-        const t = p + 10, le = d.getUint16(t) === 0x4949, u16 = (o) => d.getUint16(t + o, le), u32 = (o) => d.getUint32(t + o, le);
-        const find = (ifd, tag) => { for (let i = 0, n = u16(ifd); i < n; i++) if (u16(ifd + 2 + i * 12) === tag) return u32(ifd + 10 + i * 12); return 0; };
-        const ifd0 = u32(4), sub = find(ifd0, 0x8769), at = (sub && find(sub, 0x9003)) || find(ifd0, 0x132); if (!at) return 0;
-        let s = ''; for (let i = 0; i < 19; i++) s += String.fromCharCode(d.getUint8(t + at + i));
-        const m = s.match(/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() || 0 : 0;
-      }
-      p += 2 + len;
-    }
-  } catch { /* 格式不完整就當作沒有 */ }
+  const u = new Uint8Array(buf), d = new DataView(buf);
+  for (let p = u.indexOf(0x45); p >= 0 && p + 20 < u.length; p = u.indexOf(0x45, p + 1)) {
+    if (d.getUint32(p) !== 0x45786966 || d.getUint16(p + 4) !== 0) continue;
+    const t = p + 6, bo = d.getUint16(t); if (bo !== 0x4949 && bo !== 0x4d4d) continue;
+    try {
+      const le = bo === 0x4949, u16 = (o) => d.getUint16(t + o, le), u32 = (o) => d.getUint32(t + o, le);
+      const find = (ifd, tag) => { for (let i = 0, n = u16(ifd); i < n; i++) if (u16(ifd + 2 + i * 12) === tag) return u32(ifd + 10 + i * 12); return 0; };
+      const sub = find(u32(4), 0x8769), at = sub && (find(sub, 0x9003) || find(sub, 0x9004)); if (!at) continue;
+      const m = String.fromCharCode(...u.subarray(t + at, t + at + 19)).match(/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/);
+      if (m && +m[1] > 1990) return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() || 0;
+    } catch { /* 格式不完整，繼續找 */ }
+  }
   return 0;
 }
-if (typeof module !== 'undefined') module.exports = { ITEMS, listPrice, upsell, nth, left, baseline, lineName, nextId, days, addMin, makeZip, readZip, crc32, photoName, needKeys, exifTime };
+// 檔名帶時間的照片，例如 IMG_20270101_143200.jpg
+function nameTime(name) {
+  const m = String(name).match(/(?:^|\D)(20\d\d)[-_]?(\d\d)[-_]?(\d\d)[-_ ](\d\d)[-_.]?(\d\d)[-_.]?(\d\d)/); if (!m) return 0;
+  const [, y, mo, da, h, mi, se] = m.map(Number); return mo >= 1 && mo <= 12 && da >= 1 && da <= 31 && h < 24 && mi < 60 && se < 60 ? new Date(y, mo - 1, da, h, mi, se).getTime() : 0;
+}
+if (typeof module !== 'undefined') module.exports = { ITEMS, listPrice, upsell, nth, left, baseline, lineName, nextId, days, addMin, makeZip, readZip, crc32, photoName, needKeys, exifTime, nameTime };

@@ -43,7 +43,7 @@ input[type=range]{width:100%;accent-color:var(--act)}
 [hidden]{display:none!important}
 #toast.top{bottom:auto;top:calc(env(safe-area-inset-top,0px) + 8px)}
 .strip{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px}.strip button{flex:none;min-height:44px;padding:6px 12px}
-canvas.ed{touch-action:none;border-radius:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-.tools{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:10px 0}.tools button{padding:6px 2px;font-size:15px}
+canvas.ed{position:sticky;top:env(safe-area-inset-top);z-index:3;touch-action:none;border-radius:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.tools{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0}.tools button{padding:6px 2px;font-size:15px}
 .rg{display:grid;grid-template-columns:40px 1fr 44px;align-items:center;gap:10px;min-height:46px;font-weight:600;font-size:14px}.rg output{text-align:right}.rg input{min-height:40px}
 .cols{display:flex;gap:10px;margin-bottom:6px}.cols button{width:46px;border-radius:50%;padding:0;border:2px solid var(--line)}.cols [aria-pressed=true]{outline:3px solid var(--act);outline-offset:2px}
