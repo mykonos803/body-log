@@ -9,7 +9,7 @@ const ITEMS = {
 const TIPS = { 正面: '面對鏡頭，腳尖對準 0 度', 背面: '背對鏡頭，腳跟對準 0 度', 左側: '往左轉到正側面', 右側: '往右轉到正側面', 左45: '往左轉，對準踏墊 45 度', 左90: '往左轉到正側面', 右90: '往右轉到正側面', 右45: '往右轉，對準踏墊 45 度' };
 const MINUTES = 50;
 const PHASE = { before: '課前', after: '課後' };
-const SAFETY = ['preg', 'wound', 'doc'];
+const SAFETY = ['wound', 'doc'];
 
 const pad = (n) => String(n).padStart(2, '0');
 const iso = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -105,4 +105,22 @@ async function readZip(blob) {
   }
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { ITEMS, listPrice, upsell, nth, left, baseline, lineName, nextId, days, addMin, makeZip, readZip, crc32, photoName, needKeys };
+// 從照片檔讀出原本的拍攝時間（EXIF），讀不到回傳 0
+function exifTime(buf) {
+  try {
+    const d = new DataView(buf); if (d.getUint16(0) !== 0xffd8) return 0;
+    for (let p = 2; p + 4 < d.byteLength;) {
+      const mk = d.getUint16(p), len = d.getUint16(p + 2); if ((mk & 0xff00) !== 0xff00 || mk === 0xffda) return 0;
+      if (mk === 0xffe1 && d.getUint32(p + 4) === 0x45786966) {
+        const t = p + 10, le = d.getUint16(t) === 0x4949, u16 = (o) => d.getUint16(t + o, le), u32 = (o) => d.getUint32(t + o, le);
+        const find = (ifd, tag) => { for (let i = 0, n = u16(ifd); i < n; i++) if (u16(ifd + 2 + i * 12) === tag) return u32(ifd + 10 + i * 12); return 0; };
+        const ifd0 = u32(4), sub = find(ifd0, 0x8769), at = (sub && find(sub, 0x9003)) || find(ifd0, 0x132); if (!at) return 0;
+        let s = ''; for (let i = 0; i < 19; i++) s += String.fromCharCode(d.getUint8(t + at + i));
+        const m = s.match(/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() || 0 : 0;
+      }
+      p += 2 + len;
+    }
+  } catch { /* 格式不完整就當作沒有 */ }
+  return 0;
+}
+if (typeof module !== 'undefined') module.exports = { ITEMS, listPrice, upsell, nth, left, baseline, lineName, nextId, days, addMin, makeZip, readZip, crc32, photoName, needKeys, exifTime };

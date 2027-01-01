@@ -24,8 +24,9 @@ async function save(store, rec) {
   const list = D[store], i = list.findIndex((x) => x.id === rec.id);
   if (i < 0) list.push(rec); else list[i] = rec;
 }
-async function savePhoto(s, phase, shot, blob) {
-  const meta = { key: pkey(s.id, phase, shot), sid: s.id, cid: s.cid, phase, shot, at: Date.now(), saved: false };
+async function savePhoto(s, phase, shot, blob, taken) {
+  const meta = { key: pkey(s.id, phase, shot), sid: s.id, cid: s.cid, phase, shot, at: Date.now(), taken: taken || Date.now(), saved: false };
+  if (s.cmp?.adj) delete s.cmp.adj[`${shot}|${phase === 'before' ? 0 : 1}`];
   await tx(['pm', 'photos'], (t) => { t.objectStore('pm').put(meta); t.objectStore('photos').put(blob, meta.key); });
   D.pm.set(meta.key, meta);
   if (s.shared) { s.shared = null; await save('sessions', s); }
@@ -91,7 +92,7 @@ function vForm(id) {
   <h2>基本資料</h2><div class="grid2">${field('phone', '連絡電話', c.phone, 'tel')}${field('age', '年齡', c.age, 'number', 'inputmode="numeric"')}${field('h', '身高 cm', c.h, 'number', 'inputmode="decimal" step="any"')}${field('w', '體重 kg', c.w, 'number', 'inputmode="decimal" step="any"')}${field('parity', '胎次', c.parity, 'number', 'inputmode="numeric"')}${field('birth', '最後生產日期', c.birth, 'date')}${field('hospital', '生產醫院', c.hospital)}${field('bw', '寶寶出生體重 g', c.bw, 'number', 'inputmode="numeric"')}</div>
   <fieldset><legend>生產方式</legend>${pick('delivery', ['自然產', '剖腹產'], c.delivery)}</fieldset><fieldset><legend>寶寶性別</legend>${pick('sex', ['男', '女'], c.sex)}</fieldset>
   <h2>身體狀況</h2>${yn('leak', '咳嗽、打噴嚏、大笑或跑步時，會漏尿嗎？', q.leak)}${yn('back', '常腰酸背痛，或久站時腰痛加劇嗎？', q.back)}${yn('asym', '照鏡子看腰部以下，兩邊會不對稱嗎？例如髖關節突出、臀部大小不同', q.asym)}
-  <h2>服務前安全確認</h2>${yn('preg', '目前懷孕中嗎？', q.preg)}${yn('wound', '有傷口未癒合、異常出血、發燒或單側小腿腫痛嗎？', q.wound)}${yn('doc', '醫師曾要求避免按壓或運動嗎？', q.doc)}<div id="safe" class="warn" hidden>先請客戶詢問醫師，確認可以後再安排服務。</div>
+  <h2>服務前安全確認</h2>${yn('wound', '有傷口未癒合、異常出血、發燒或單側小腿腫痛嗎？', q.wound)}${yn('doc', '醫師曾要求避免按壓或運動嗎？', q.doc)}<div id="safe" class="warn" hidden>先請客戶詢問醫師，確認可以後再安排服務。</div>
   <h2>付款與備註</h2><fieldset><legend>付款方式</legend>${pick('pay', ['轉帳', '現金', '其他'], c.pay)}</fieldset>${field('last5', '帳號後五碼（轉帳才填）', c.last5, 'text', 'inputmode="numeric" maxlength="5"')}<label class="f">備註<textarea name="note" rows="3">${esc(c.note)}</textarea></label>
   <button class="full pri">${id ? '儲存' : '建立客戶'}</button></form>`;
   const f = $('#f'), val = (n) => String(new FormData(f).get(n) ?? '').trim();
@@ -247,12 +248,12 @@ async function vCam(id, phase, want) {
     if (taken) { const b = await get('photos', key); if (b && alive() && shots[i] === k && !retake) { shot.src = url(b); shot.hidden = false; } }
     if (canGhost) { const b = await get('photos', bk); if (b && alive() && shots[i] === k) { ghost.src = url(b); ghost.hidden = !ghostOn; } }
   }
-  async function keep(make) {
+  async function keep(make, when) {
     if (busy) return; busy = true; const k = shots[i];
-    try { await savePhoto(s, phase, k, await make()); toast(`${k} 已存`); navigator.vibrate?.(30); if (!alive()) return; if (it.sizes.includes(k)) { retake = false; await draw(); $('#val')?.focus(); } else next(); } catch (e) { toast(e?.name === 'QuotaExceededError' ? '手機空間不足，照片沒有存到' : '照片沒有存到，請再拍一次'); } finally { busy = false; }
+    try { await savePhoto(s, phase, k, await make(), when && (await when())); toast(`${k} 已存`); navigator.vibrate?.(30); if (!alive()) return; if (it.sizes.includes(k)) { retake = false; await draw(); $('#val')?.focus(); } else next(); } catch (e) { toast(e?.name === 'QuotaExceededError' ? '手機空間不足，照片沒有存到' : '照片沒有存到，請再拍一次'); } finally { busy = false; }
   }
   $('#gh').onclick = () => { ghostOn = !ghostOn; ghost.hidden = !ghostOn; };
-  $('#file').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) keep(async () => { const im = new Image(); im.src = url(f); await im.decode(); return toJpeg(im, im.naturalWidth, im.naturalHeight); }); };
+  $('#file').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) keep(async () => { const im = new Image(); im.src = url(f); await im.decode(); return toJpeg(im, im.naturalWidth, im.naturalHeight); }, async () => exifTime(await f.slice(0, 262144).arrayBuffer()) || f.lastModified); };
   await draw();
   resume = async () => {
     try {
@@ -265,43 +266,190 @@ async function vCam(id, phase, want) {
 }
 
 // ---- 對比圖 ----
+const NOTE = '以上為案例體驗，每個人所呈現的效果因人而異';
+const COLORS = [['#d3281c', '紅'], ['#ffd21f', '黃'], ['#ffffff', '白'], ['#111111', '黑'], ['#1769d2', '藍']];
+const FONT = (n) => `700 ${n}px -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif`;
+const CW = 100, adj0 = () => ({ z: 1, q: 0, r: 0, x: 0, y: 0 });
+const loadImg = async (b, max) => {
+  const x = new Image(); x.src = url(b); await x.decode(); if (!max || x.naturalWidth <= max) return x;
+  const c = document.createElement('canvas'); c.width = max; c.height = Math.round(max * x.naturalHeight / x.naturalWidth); c.getContext('2d').drawImage(x, 0, 0, c.width, c.height); return c;
+};
+// 每堂課的對比圖設定存在該堂課裡，離開再回來還在
+function cmpInfo(s) {
+  const base = baseline(s, D.sessions), it = ITEMS[s.item], allShots = shotsOf(s.item);
+  const ok = base ? allShots.filter((k) => D.pm.has(pkey(base.id, 'before', k)) && D.pm.has(pkey(s.id, 'after', k))) : [];
+  const dflt = ok.filter((k) => it.angles.includes(k));
+  s.cmp ||= {}; s.cmp.adj ||= {}; s.cmp.marks ||= {};
+  let sel = (s.cmp.sel || dflt).filter((k) => ok.includes(k)); if (!sel.length) sel = dflt.length ? dflt : ok;
+  return { base, ok, sel, miss: allShots.filter((k) => !ok.includes(k)) };
+}
+const metaOf = (s, base, k, j) => D.pm.get(j ? pkey(s.id, 'after', k) : pkey(base.id, 'before', k));
+const stampTime = (p) => { const d = new Date(p.taken || p.at); return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const sizeText = (s, base, k) => { const a = base.m?.before?.[k], b = s.m?.after?.[k]; if (!ITEMS[s.item].sizes.includes(k) || !a || !b) return ''; const d = +(b - a).toFixed(1); return `　${+a} → ${+b} cm（${d > 0 ? '+' : ''}${d}）`; };
+// 畫面不留白邊所需的倍率；縮到 100% 以下時才允許留白
+function photoScale(a) {
+  const t = (a.q * 90 + a.r) * Math.PI / 180, c = Math.cos(t), n = Math.sin(t), H = 4 / 3, hw = (Math.abs(c) + H * Math.abs(n)) / 2, hh = (Math.abs(n) + H * Math.abs(c)) / 2;
+  const fit = (ox, oy) => Math.max((hw + ox) / 0.5, (hh + oy) / (H / 2)), z = a.z * fit(0, 0);
+  return a.z < 1 ? z : Math.max(z, fit(Math.abs(a.x * c + a.y * n), Math.abs(a.y * c - a.x * n)));
+}
+const outlined = (g, t, x, y, color, px) => { g.lineJoin = 'round'; g.strokeStyle = ['#ffffff', '#ffd21f'].includes(color) ? '#000000b3' : '#ffffffe6'; g.lineWidth = px * 0.14; g.strokeText(t, x, y); g.fillStyle = color; g.fillText(t, x, y); };
+function drawMark(g, m, x, y, pw, ch, cw) {
+  const X = (v) => x + v * pw, Y = (v) => y + v * ch;
+  if (m.t === 'text') { const px = cw * m.w / 100; g.font = FONT(px); g.textAlign = 'center'; g.textBaseline = 'middle'; outlined(g, m.text, X(m.x1), Y(m.y1), m.c, px); return; }
+  const lw = cw * m.w / 400, a = [X(m.x1), Y(m.y1)], b = [X(m.x2), Y(m.y2)], path = () => {
+    g.beginPath();
+    if (m.t === 'ring') g.ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2, 0, 0, 7);
+    else { g.moveTo(...a); g.lineTo(...b); if (m.t === 'arrow') { const L = lw * 3 + cw * 0.035, t = Math.atan2(b[1] - a[1], b[0] - a[0]); for (const s of [-1, 1]) { g.moveTo(...b); g.lineTo(b[0] - L * Math.cos(t + s * 0.55), b[1] - L * Math.sin(t + s * 0.55)); } } }
+  };
+  g.save(); g.lineCap = m.t === 'dash' ? 'butt' : 'round'; g.lineJoin = 'round'; if (m.t === 'dash') g.setLineDash([lw * 3, lw * 2.2]);
+  path(); g.strokeStyle = m.c === '#111111' ? '#ffffff99' : '#00000059'; g.lineWidth = lw * 1.6; g.stroke(); path(); g.strokeStyle = m.c; g.lineWidth = lw; g.stroke(); g.restore();
+}
+// 一組＝課前＋課後。標誌座標以整組為準，線條可以跨兩張
+function drawPair(g, o, k, x, y, cw) {
+  const { s, base, c, img, opt } = o, ch = cw * 4 / 3, gap = cw / CW, pw = cw * 2 + gap;
+  g.save(); g.beginPath(); g.rect(x, y, pw, ch); g.clip();
+  [0, 1].forEach((j) => {
+    const a = s.cmp.adj[`${k}|${j}`] || adj0(), z = photoScale(a), cx = x + j * (cw + gap), im = img[k][j];
+    g.save(); g.beginPath(); g.rect(cx, y, cw, ch); g.clip(); g.fillStyle = '#fff'; g.fillRect(cx, y, cw, ch);
+    g.translate(cx + cw / 2 + a.x * cw, y + ch / 2 + a.y * cw); g.rotate((a.q * 90 + a.r) * Math.PI / 180); g.drawImage(im, -cw * z / 2, -ch * z / 2, cw * z, ch * z); g.restore();
+  });
+  for (const m of s.cmp.marks[k] || []) drawMark(g, m, x, y, pw, ch, cw);
+  [0, 1].forEach((j) => {
+    const cx = x + j * (cw + gap), px = cw * 0.068, p = cw * 0.03;
+    if (opt.badge) { const t = j ? 'After' : 'Before'; g.font = FONT(px); g.textAlign = 'center'; g.textBaseline = 'middle'; const w = g.measureText(t).width + px * 1.1, h = px * 1.6; g.fillStyle = j ? '#c8452b' : '#1f4d4a'; g.beginPath(); g.roundRect ? g.roundRect(cx + p, y + p, w, h, h / 2) : g.rect(cx + p, y + p, w, h); g.fill(); g.fillStyle = '#fff'; g.fillText(t, cx + p + w / 2, y + p + h / 2 + px * 0.04); }
+    const lines = [opt.name && c.name, opt.time && stampTime(metaOf(s, base, k, j))].filter(Boolean); g.textAlign = 'right'; g.textBaseline = 'alphabetic';
+    lines.reverse().forEach((t, n) => { let f = px; g.font = FONT(f); const w = g.measureText(t).width, mx = cw - p * 2; if (w > mx) { f = f * mx / w; g.font = FONT(f); } outlined(g, t, cx + cw - p, y + ch - p - n * px * 1.3, '#ffffff', f); });
+  });
+  g.restore(); return { k, x, y, w: pw, h: ch };
+}
+const cmpOpts = async () => ({ badge: true, name: true, time: true, card: true, ...(await get('kv', 'cmpOpts')) });
+async function loadPairs(s, base, shots, max, img = {}) {
+  for (const k of shots) if (!img[k]) img[k] = [await loadImg(await get('photos', pkey(base.id, 'before', k)), max), await loadImg(await get('photos', pkey(s.id, 'after', k)), max)];
+  return img;
+}
 async function vCmp(id) {
   const s = sess(id), c = s && client(s.cid); if (!c || !hasPhotos(s)) return go('#/');
-  const base = baseline(s, D.sessions), my = location.hash, ang = ITEMS[s.item].angles;
-  const ok = base ? ang.filter((k) => D.pm.has(pkey(base.id, 'before', k)) && D.pm.has(pkey(s.id, 'after', k))) : [];
-  if (!ok.length) { app.innerHTML = `${head('對比圖', '#/s/' + id)}<div class="card">${base ? '還沒有同一個角度的課前照和課後照。先拍完再來做對比圖。' : '找不到課前照。請在第一次服務的紀錄裡打開「這次要拍課前照」，再拍照或選照片。'}</div>`; return; }
-  let sel = s.item === '骨盆' && ok.includes('正面') && ok.includes('背面') ? ['正面', '背面'] : [...ok], arrows = [], card = true, file = null, run = 0;
-  const cardBlob = await get('kv', 'card'), img = {};
-  const im = async (b) => { const x = new Image(); x.src = url(b); await x.decode(); return x; };
-  for (const k of ok) img[k] = [await im(await get('photos', pkey(base.id, 'before', k))), await im(await get('photos', pkey(s.id, 'after', k)))];
-  const cardImg = cardBlob ? await im(cardBlob) : null;
+  const info = cmpInfo(s), { base, ok, miss } = info, it = ITEMS[s.item], my = location.hash; let sel = info.sel;
+  if (!ok.length) { app.innerHTML = `${head('對比圖', '#/s/' + id)}<div class="card">${base ? '還沒有同一個位置的課前照和課後照。先拍完再來做對比圖。' : '找不到課前照。請在第一次服務的紀錄裡打開「這次要拍課前照」，再拍照或選照片。'}</div>`; return; }
+  const opt = await cmpOpts(), cardBlob = await get('kv', 'card'), cardImg = cardBlob ? await loadImg(cardBlob) : null, img = {};
   if (location.hash !== my) return;
-  app.innerHTML = `${head(c.name + '的對比圖', '#/s/' + id, `${s.item}，課前 ${md(base.date)}，課後 ${md(s.date)}`)}<canvas class="col" role="img" aria-label="課前課後對比圖，點一下可以加箭頭"></canvas><p class="mute" style="margin:8px 0">點課後照可以加箭頭，再點一次箭頭就移除。</p>
-  <fieldset><legend>放哪些角度</legend>${pick('ang', ok, sel, true)}</fieldset><div class="grid2" style="margin-bottom:10px"><button id="clr">清除箭頭</button><button id="card" aria-pressed="true">${cardImg ? '隱藏名片' : '加名片'}</button></div>
+  const hasA = ok.some((k) => it.angles.includes(k)), hasS = ok.some((k) => it.sizes.includes(k));
+  app.innerHTML = `${head(c.name + '的對比圖', '#/s/' + id, `${s.item}，課前 ${md(base.date)}，課後 ${md(s.date)}`)}<canvas class="col" role="img" aria-label="課前課後對比圖，點一組照片可以編輯"></canvas>
+  <a class="btn full dark" id="ed" style="margin:10px 0 4px">編輯照片、線條和文字</a><p class="mute" style="margin-bottom:12px">也可以直接點上面的任一組照片。</p>
+  <fieldset><legend>放哪些照片</legend>${hasA && hasS ? '<div class="grid3" style="margin-bottom:8px"><button data-set="a">體態</button><button data-set="s">尺寸</button><button data-set="all">全部</button></div>' : ''}${pick('ang', ok, sel, true)}${miss.length ? `<p class="mute" style="margin-top:6px">${miss.join('、')}還沒有成對的照片。</p>` : ''}</fieldset>
+  <fieldset><legend>排列</legend>${pick('per', [['1', '一排一組'], ['2', '一排兩組']], String(s.cmp.per || (sel.length > 2 ? 2 : 1)))}</fieldset>
+  <fieldset><legend>照片上要顯示</legend>${pick('opt', [['badge', 'Before／After'], ['name', '客戶名字'], ['time', '拍攝日期時間'], ...(cardImg ? [['card', '名片']] : [])], Object.keys(opt).filter((k) => opt[k]), true)}<p class="mute" style="margin-top:6px">要公開貼文時，記得先關掉客戶名字。${cardImg ? '' : '名片可以到「設定」上傳。'}</p></fieldset>
   ${c.pub !== 'y' ? '<div class="warn">客戶沒有同意公開，這張圖只能傳給本人。</div>' : ''}<button class="full pri" id="share" disabled>分享到 LINE</button><div id="after"></div>`;
-  const cv = $('canvas'), g = cv.getContext('2d'); let cells = [];
+  const cv = $('canvas'), g = cv.getContext('2d'); let cells = [], file = null, run = 0;
+  const per = () => s.cmp.per || (sel.length > 2 ? 2 : 1);
   async function draw() {
-    const me = ++run, pairs = sel.length > 2 ? 2 : 1, W = 1440, gap = 6, cw = (W - gap * (pairs * 2 - 1)) / (pairs * 2), ch = cw * 4 / 3, lab = pairs === 2 ? 46 : 0, rows = Math.ceil(sel.length / pairs), foot = card && cardImg ? 190 : 80;
-    cv.width = W; cv.height = rows * (ch + lab + gap) + foot; g.fillStyle = '#fff'; g.fillRect(0, 0, W, cv.height); cells = []; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const font = (n) => `700 ${n}px -apple-system,"PingFang TC","Noto Sans TC",sans-serif`;
+    const me = ++run; file = null; $('#share').disabled = true; $('#ed').href = `#/edit2/${s.id}/${encodeURIComponent(sel[0])}`;
+    try { await loadPairs(s, base, sel, ok.length > 2 ? 960 : 0, img); } catch { return toast('有照片讀不出來'); }
+    if (me !== run || location.hash !== my) return;
+    const P = Math.min(per(), sel.length), W = 1440, G = 14, pw = (W - G * (P - 1)) / P, cw = pw / (2 + 1 / CW), ch = cw * 4 / 3, lab = P === 1 ? 62 : 50, rows = Math.ceil(sel.length / P), card = opt.card && cardImg, top = card ? 180 : 76, foot = top + 64;
+    cv.width = W; cv.height = Math.round(rows * (ch + lab) + foot); g.fillStyle = '#fff'; g.fillRect(0, 0, W, cv.height); cells = [];
     sel.forEach((k, n) => {
-      const x0 = (n % pairs) * (cw + gap) * 2, y = Math.floor(n / pairs) * (ch + lab + gap);
-      [0, 1].forEach((j) => { const x = x0 + j * (cw + gap); g.drawImage(img[k][j], x, y, cw, ch); if (j) cells.push({ k, x, y, w: cw, h: ch }); });
-      if (lab) { g.fillStyle = '#17302e'; g.font = font(28); g.fillText(`${k}　前｜後`, x0 + cw, y + ch + lab / 2); }
+      const x = (n % P) * (pw + G), y = Math.floor(n / P) * (ch + lab); cells.push(drawPair(g, { s, base, c, img, opt }, k, x, y, cw));
+      g.fillStyle = '#17302e'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = FONT(P === 1 ? 36 : 28); g.fillText(k + sizeText(s, base, k), x + pw / 2, y + ch + lab / 2, pw);
     });
-    for (const a of arrows) { const q = cells.find((z) => z.k === a.k); if (!q) continue; const dir = a.x < 0.5 ? 1 : -1, L = q.w * 0.13, x = q.x + a.x * q.w, y = q.y + a.y * q.h; g.strokeStyle = '#d3281c'; g.lineWidth = Math.max(6, q.w / 60); g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(x - dir * L, y - L * 0.35); g.lineTo(x, y); g.moveTo(x - dir * L * 0.42, y - L * 0.45); g.lineTo(x, y); g.lineTo(x - dir * L * 0.5, y + L * 0.18); g.stroke(); }
-    const fy = cv.height - foot / 2; g.fillStyle = '#17302e'; g.font = font(40);
-    if (card && cardImg) { const h = 160, w = Math.min(460, h * cardImg.naturalWidth / cardImg.naturalHeight), hh = w * cardImg.naturalHeight / cardImg.naturalWidth; g.drawImage(cardImg, W - w - 16, fy - hh / 2, w, hh); g.textAlign = 'left'; g.fillText(`課前 ${md(base.date)}　課後 ${md(s.date)}`, 24, fy); } else if (pairs === 1) { g.fillText(`課前 ${md(base.date)}`, W / 4, fy); g.fillText(`課後 ${md(s.date)}`, W * 3 / 4, fy); } else g.fillText(`課前 ${md(base.date)}　課後 ${md(s.date)}`, W / 2, fy);
-    $('#share').disabled = true; file = null;
-    const b = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.92)); if (me !== run || !b) return;
-    file = new File([b], `${s.cid}_${s.item}_${ymd(s.date)}_對比.jpg`, { type: 'image/jpeg' }); if ($('#share')) $('#share').disabled = false;
+    const fy = cv.height - foot + top / 2; g.fillStyle = '#17302e'; g.textBaseline = 'middle'; g.font = FONT(38);
+    if (card) { const iw = cardImg.naturalWidth || cardImg.width, ih = cardImg.naturalHeight || cardImg.height, k = Math.min(460 / iw, 160 / ih); g.drawImage(cardImg, W - iw * k - 16, fy - ih * k / 2, iw * k, ih * k); g.textAlign = 'left'; g.fillText(`課前 ${md(base.date)}　課後 ${md(s.date)}`, 24, fy); } else { g.textAlign = 'center'; g.fillText(`課前 ${md(base.date)}　課後 ${md(s.date)}`, W / 2, fy); }
+    g.textAlign = 'center'; g.fillStyle = '#4b6361'; g.font = FONT(32); g.fillText(NOTE, W / 2, cv.height - 36);
+    const b = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.92)); if (me !== run || !$('#share')) return; if (!b) return toast('照片太多，圖片做不出來，請少選幾張');
+    file = new File([b], `${s.cid}_${s.item}_${ymd(s.date)}_對比.jpg`, { type: 'image/jpeg' }); $('#share').disabled = false;
   }
-  cv.onclick = (e) => { const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * cv.width / r.width, y = (e.clientY - r.top) * cv.height / r.height, q = cells.find((z) => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h); if (!q) return; const a = { k: q.k, x: (x - q.x) / q.w, y: (y - q.y) / q.h }, n = arrows.findIndex((z) => z.k === a.k && Math.hypot(z.x - a.x, z.y - a.y) < 0.1); if (n >= 0) arrows.splice(n, 1); else arrows.push(a); draw(); };
-  $$('[name=ang]').forEach((b) => { b.onchange = () => { const n = ok.filter((k) => $$('[name=ang]').find((z) => z.value === k).checked); if (!n.length) { b.checked = true; return toast('至少選一個角度'); } sel = n; draw(); }; });
-  $('#clr').onclick = () => { arrows = []; draw(); };
-  $('#card').onclick = (e) => { if (!cardImg) { toast('請到設定上傳名片圖'); return; } card = !card; e.target.textContent = card ? '隱藏名片' : '顯示名片'; draw(); };
+  const setSel = async (v) => { sel = ok.filter((k) => v.includes(k)); s.cmp.sel = sel; $$('[name=ang]').forEach((z) => { z.checked = sel.includes(z.value); }); if (!s.cmp.per) $$('[name=per]').forEach((z) => { z.checked = +z.value === per(); }); await save('sessions', s); draw(); };
+  cv.onclick = (e) => { const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * cv.width / r.width, y = (e.clientY - r.top) * cv.height / r.height, q = cells.find((z) => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h); if (q) go(`#/edit2/${s.id}/${encodeURIComponent(q.k)}`); };
+  $$('[data-set]').forEach((b) => { b.onclick = () => setSel(b.dataset.set === 'all' ? ok : ok.filter((k) => it[b.dataset.set === 'a' ? 'angles' : 'sizes'].includes(k))); });
+  $$('[name=ang]').forEach((b) => { b.onchange = () => { const v = $$('[name=ang]').filter((z) => z.checked).map((z) => z.value); if (!v.length) { b.checked = true; return toast('至少選一張'); } setSel(v); }; });
+  $$('[name=per]').forEach((b) => { b.onchange = async () => { s.cmp.per = +b.value; await save('sessions', s); draw(); }; });
+  $$('[name=opt]').forEach((b) => { b.onchange = async () => { opt[b.value] = b.checked; await tx(['kv'], (t) => { t.objectStore('kv').put(opt, 'cmpOpts'); }); draw(); }; });
   $('#share').onclick = async () => { if (!file) return; if (await give(file)) $('#after').innerHTML = '<div class="card" style="margin-top:10px"><div class="b" style="margin-bottom:8px">已經傳給客戶了嗎？</div><div class="grid2"><button id="no">還沒</button><button class="dark" id="yes">傳好了</button></div></div>', $('#no').onclick = () => { $('#after').innerHTML = ''; }, $('#yes').onclick = async () => { s.shared = iso(); await save('sessions', s); toast('已標記為已傳'); go('#/s/' + s.id); }; };
-  draw();
+  await draw();
+}
+
+// ---- 對比圖編輯：縮放、旋轉、線條、文字 ----
+async function vCmpEdit(id, k) {
+  const s = sess(id), c = s && client(s.cid); if (!c || !hasPhotos(s)) return go('#/');
+  const { base, ok, sel: shown } = cmpInfo(s), my = location.hash; if (!ok.includes(k)) return go('#/cmp/' + id);
+  const opt = await cmpOpts(), img = await loadPairs(s, base, [k], 0); if (location.hash !== my) return;
+  const marks = s.cmp.marks[k] ||= [], W = 1440, cw = W / (2 + 1 / CW), ch = cw * 4 / 3, gap = cw / CW;
+  const adj = (j) => s.cmp.adj[`${k}|${j}`] ||= adj0();
+  let on = { p: 1 }, hist = [], before = null;
+  app.innerHTML = `<div class="head" style="margin-bottom:8px"><h1 class="grow" style="flex:1">編輯${esc(k)}</h1><button id="undo" disabled>復原</button><a class="btn pri" href="#/cmp/${s.id}">完成</a></div>
+  <div class="strip">${shown.concat(shown.includes(k) ? [] : [k]).map((x) => `<button data-go="${x}" class="${x === k ? 'dark' : ''}">${x}</button>`).join('')}</div>
+  <canvas class="col ed" height="${Math.round(ch)}" width="${W}" role="img" aria-label="編輯中的課前課後照片"></canvas>
+  <div class="tools"><button data-add="arrow">箭頭</button><button data-add="line">直線</button><button data-add="dash">虛線</button><button data-add="ring">圓圈</button><button data-add="text">文字</button></div><div id="panel"></div>`;
+  const cv = $('canvas'), g = cv.getContext('2d');
+  const snap = () => JSON.stringify([s.cmp.adj[`${k}|0`] || adj0(), s.cmp.adj[`${k}|1`] || adj0(), marks]);
+  const begin = () => { before ??= snap(); };
+  const commit = async () => { if (before !== null && before !== snap()) { hist.push(before); $('#undo').disabled = false; before = null; await save('sessions', s); } before = null; };
+  const box = (m) => { g.font = FONT(cw * m.w / 100); const w = g.measureText(m.text).width, h = cw * m.w / 100 * 1.3; return [m.x1 * W - w / 2, m.y1 * ch - h / 2, w, h]; };
+  const handles = (m) => (m.t === 'text' ? [] : [[m.x1 * W, m.y1 * ch, 1], [m.x2 * W, m.y2 * ch, 2]]);
+  let raf = 0; const draw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); };
+  function paint() {
+    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#fff'; g.fillRect(0, 0, W, cv.height); drawPair(g, { s, base, c, img, opt }, k, 0, 0, cw);
+    g.lineWidth = 8; g.strokeStyle = '#e3a33c';
+    if (on.m !== undefined) { const m = marks[on.m]; if (m.t === 'text') { const b = box(m); g.setLineDash([16, 10]); g.strokeRect(b[0] - 14, b[1] - 8, b[2] + 28, b[3] + 16); g.setLineDash([]); } for (const h of handles(m)) { g.beginPath(); g.arc(h[0], h[1], 26, 0, 7); g.fillStyle = '#ffffffd9'; g.fill(); g.stroke(); } } else g.strokeRect(on.p * (cw + gap) + 4, 4, cw - 8, ch - 8);
+  }
+  const range = (n, label, min, max, step, v) => `<label class="rg"><span>${label}</span><input type="range" data-r="${n}" min="${min}" max="${max}" step="${step}" value="${v}"><output>${v}</output></label>`;
+  function panel() {
+    const P = $('#panel');
+    if (on.m !== undefined) {
+      const m = marks[on.m], T = m.t === 'text';
+      P.innerHTML = `${T ? `<label class="f">文字<input id="tx" maxlength="40" value="${esc(m.text)}"></label>` : ''}<div class="cols">${COLORS.map(([v, n]) => `<button data-c="${v}" aria-label="${n}色" aria-pressed="${m.c === v}" style="background:${v}"></button>`).join('')}</div>${range('w', T ? '大小' : '粗細', T ? 4 : 2, T ? 30 : 16, 1, m.w)}<div class="grid2"><button id="dup">複製一個</button><button id="rm" class="danger">刪除</button></div><p class="mute" style="margin-top:8px">${T ? '拖曳文字可以移動。' : '拖曳線條可以移動，拖曳兩端圓點可以改方向和長短。'}點照片就回到調整照片。</p>`;
+      if (T) { $('#tx').oninput = (e) => { begin(); m.text = e.target.value || ' '; draw(); }; $('#tx').onchange = commit; }
+      $$('[data-c]').forEach((b) => { b.onclick = () => { begin(); m.c = b.dataset.c; commit(); panel(); draw(); }; });
+      $('#rm').onclick = () => { begin(); marks.splice(on.m, 1); on = { p: 1 }; commit(); panel(); draw(); };
+      $('#dup').onclick = () => { begin(); const n = { ...m }; for (const q of ['y1', 'y2']) if (n[q] !== undefined) n[q] = Math.min(0.97, n[q] + 0.08); marks.push(n); on = { m: marks.length - 1 }; commit(); panel(); draw(); };
+    } else {
+      const a = adj(on.p), p = metaOf(s, base, k, on.p), t = new Date(p.taken || p.at);
+      P.innerHTML = `<div class="between" style="margin-bottom:6px"><span class="b">${on.p ? 'After 課後照' : 'Before 課前照'}</span><button id="sw">換另一張</button></div>${range('z', '大小', 50, 400, 1, Math.round(a.z * 100))}${range('r', '角度', -45, 45, 0.5, +a.r.toFixed(1))}<div class="grid2"><button id="q">轉 90 度</button><button id="rs">還原這張</button></div><p class="mute" style="margin:8px 0">單指拖曳移動，兩指縮放和旋轉。</p><label class="f">拍攝時間<input id="tk" type="datetime-local" value="${iso(t)}T${pad(t.getHours())}:${pad(t.getMinutes())}"></label>`;
+      $('#sw').onclick = () => { on = { p: 1 - on.p }; panel(); draw(); };
+      $('#q').onclick = () => { begin(); a.q = (a.q + 1) % 4; commit(); draw(); };
+      $('#rs').onclick = () => { begin(); Object.assign(a, adj0()); commit(); panel(); draw(); };
+      $('#tk').onchange = async (e) => { const v = new Date(e.target.value).getTime(); if (!v) return; p.taken = v; await tx(['pm'], (x) => { x.objectStore('pm').put(p); }); draw(); toast('已改拍攝時間'); };
+    }
+    $$('[data-r]').forEach((i) => { i.oninput = () => { begin(); const v = +i.value; i.nextElementSibling.textContent = v; if (on.m !== undefined) marks[on.m].w = v; else if (i.dataset.r === 'z') adj(on.p).z = v / 100; else adj(on.p).r = v; draw(); }; i.onchange = commit; });
+  }
+  $$('[data-add]').forEach((b) => { b.onclick = () => {
+    begin(); const t = b.dataset.add, m = { t, c: '#d3281c', w: t === 'text' ? 10 : 6, x1: 0.58, y1: 0.4, x2: 0.72, y2: 0.5 };
+    if (t === 'line' || t === 'dash') Object.assign(m, { x1: 0.05, x2: 0.95, y1: 0.5, y2: 0.5, c: '#ffd21f', w: 4 }); if (t === 'ring') Object.assign(m, { x1: 0.64, x2: 0.86, y1: 0.38, y2: 0.62 }); if (t === 'text') Object.assign(m, { x1: 0.75, y1: 0.25, text: '輸入文字' });
+    marks.push(m); on = { m: marks.length - 1 }; commit(); panel(); draw(); if (t === 'text') { $('#tx').focus(); $('#tx').select(); }
+  }; });
+  $$('[data-go]').forEach((b) => { b.onclick = () => location.replace(`#/edit2/${s.id}/${encodeURIComponent(b.dataset.go)}`); });
+  $('.strip .dark').scrollIntoView({ inline: 'center', block: 'nearest' });
+  $('#undo').onclick = async () => { const h = hist.pop(); if (!h) return; const [a, b, m] = JSON.parse(h); s.cmp.adj[`${k}|0`] = a; s.cmp.adj[`${k}|1`] = b; marks.splice(0, marks.length, ...m); on = { p: on.p ?? 1 }; $('#undo').disabled = !hist.length; panel(); draw(); await save('sessions', s); };
+  // 手勢
+  const pts = new Map(); let act = null;
+  const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * W / r.width]; };
+  const hit = ([x, y], m) => {
+    if (m.t === 'text') { const b = box(m); return x > b[0] - 24 && x < b[0] + b[2] + 24 && y > b[1] - 24 && y < b[1] + b[3] + 24; }
+    const a = [m.x1 * W, m.y1 * ch], b = [m.x2 * W, m.y2 * ch];
+    if (m.t === 'ring') { const rx = Math.abs(b[0] - a[0]) / 2 || 1, ry = Math.abs(b[1] - a[1]) / 2 || 1, d = Math.hypot((x - (a[0] + b[0]) / 2) / rx, (y - (a[1] + b[1]) / 2) / ry); return Math.abs(d - 1) * Math.min(rx, ry) < 55; }
+    const L = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])) / L)); return Math.hypot(x - a[0] - t * (b[0] - a[0]), y - a[1] - t * (b[1] - a[1])) < 55;
+  };
+  const two = () => { const [a, b] = [...pts.values()]; return { d: Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, t: Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
+  const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+  cv.onpointerdown = (e) => {
+    if (pts.size > 1) return; e.preventDefault(); document.activeElement?.blur?.(); cv.setPointerCapture?.(e.pointerId); const p = at(e); pts.set(e.pointerId, p); begin();
+    if (pts.size === 2) { if (on.m !== undefined) on = { p: p[0] > W / 2 ? 1 : 0 }; act = { k: 'pinch', s: two(), a: { ...adj(on.p) } }; panel(); draw(); return; }
+    if (on.m !== undefined) { const h = handles(marks[on.m]).find((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 75); if (h) { act = { k: 'end', n: h[2] }; return; } }
+    let n = on.m !== undefined && hit(p, marks[on.m]) ? on.m : -1; for (let i = marks.length - 1; n < 0 && i >= 0; i--) if (hit(p, marks[i])) n = i;
+    if (n >= 0) { on = { m: n }; act = { k: 'move', p, m: { ...marks[n] } }; } else { on = { p: p[0] > cw ? 1 : 0 }; act = { k: 'pan', p, a: { ...adj(on.p) } }; }
+    panel(); draw();
+  };
+  cv.onpointermove = (e) => {
+    if (!pts.has(e.pointerId) || !act) return; const p = at(e); pts.set(e.pointerId, p);
+    if (act.k === 'pinch') { if (pts.size < 2) return; const q = two(), a = adj(on.p); let r = q.t - act.s.t; r = ((r + 540) % 360) - 180; r = Math.abs(r) < 4 ? 0 : r - Math.sign(r) * 4; let tot = act.a.q * 90 + act.a.r + r; const qq = Math.round(tot / 90); a.q = ((qq % 4) + 4) % 4; a.r = tot - qq * 90; a.z = clampN(act.a.z * q.d / act.s.d, 0.5, 4); a.x = clampN(act.a.x + (q.x - act.s.x) / cw, -0.9, 0.9); a.y = clampN(act.a.y + (q.y - act.s.y) / cw, -1.2, 1.2); }
+    if (act.k === 'pan') { const a = adj(on.p); a.x = clampN(act.a.x + (p[0] - act.p[0]) / cw, -0.9, 0.9); a.y = clampN(act.a.y + (p[1] - act.p[1]) / cw, -1.2, 1.2); }
+    if (act.k === 'move') { const m = marks[on.m], o = act.m, xs = [o.x1, o.x2].filter((v) => v !== undefined), ys = [o.y1, o.y2].filter((v) => v !== undefined), T = o.t === 'text', lox = T ? o.x1 : Math.min(...xs), hix = T ? o.x1 : Math.max(...xs), loy = T ? o.y1 : Math.min(...ys), hiy = T ? o.y1 : Math.max(...ys), dx = clampN((p[0] - act.p[0]) / W, -lox, 1 - hix), dy = clampN((p[1] - act.p[1]) / ch, -loy, 1 - hiy); m.x1 = o.x1 + dx; m.y1 = o.y1 + dy; m.x2 = o.x2 + dx; m.y2 = o.y2 + dy; }
+    if (act.k === 'end') { const m = marks[on.m]; m['x' + act.n] = clampN(p[0] / W, 0, 1); let y = clampN(p[1] / ch, 0, 1); const oy = m['y' + (3 - act.n)]; if ((m.t === 'line' || m.t === 'dash') && Math.abs(y - oy) < 0.02) y = oy; m['y' + act.n] = y; }
+    draw();
+  };
+  const up = (e) => { if (!pts.delete(e.pointerId)) return; if (pts.size) { act = null; return; } act = null; commit(); if (on.m === undefined) panel(); };
+  cv.onpointerup = up; cv.onpointercancel = up;
+  panel(); paint();
 }
 // 交出檔案：先用手機的分享選單，不支援就下載。取消分享回傳 false
 async function give(f) {
@@ -321,7 +469,7 @@ async function vBackup() {
     const o = $('#out'); $$('button').forEach((b) => { b.disabled = true; }); o.innerHTML = '<div class="card">整理中，請不要離開這一頁…</div>';
     try {
       const list = [...D.pm.values()].filter((p) => !onlyNew || !p.saved), files = [], idx = [];
-      for (const p of list) { const s = sess(p.sid), c = s && client(s.cid), b = await get('photos', p.key); if (!c || !b) continue; const path = `${safe(c.center)}/${safe(c.id + '_' + c.name)}/${safe(photoName(s, nth(s, D.sessions), p.phase, p.shot))}`; files.push({ name: path, blob: b }); idx.push({ key: p.key, sid: p.sid, cid: p.cid, phase: p.phase, shot: p.shot, at: p.at, path }); }
+      for (const p of list) { const s = sess(p.sid), c = s && client(s.cid), b = await get('photos', p.key); if (!c || !b) continue; const path = `${safe(c.center)}/${safe(c.id + '_' + c.name)}/${safe(photoName(s, nth(s, D.sessions), p.phase, p.shot))}`; files.push({ name: path, blob: b }); idx.push({ key: p.key, sid: p.sid, cid: p.cid, phase: p.phase, shot: p.shot, at: p.at, taken: p.taken, path }); }
       const cb = await get('kv', 'card'); if (cb) files.push({ name: 'card', blob: cb });
       files.unshift({ name: 'data.json', blob: new Blob([JSON.stringify({ app: 'body-log', v: 1, made: new Date().toISOString(), clients: D.clients, sessions: D.sessions, settings: D.set, photos: idx, cardType: cb?.type || '' })]) });
       const now = new Date(), f = new File([await makeZip(files)], `整體紀錄備份_${ymd(iso(now))}_${pad(now.getHours())}${pad(now.getMinutes())}.zip`, { type: 'application/zip' });
@@ -347,7 +495,7 @@ async function restore(f) {
   const card = z.get('card') && !(await get('kv', 'card')) ? new Blob([await z.get('card').blob.arrayBuffer()], { type: j.cardType || 'image/jpeg' }) : null;
   await tx(['clients', 'sessions', 'pm', 'photos', 'kv'], (t) => {
     cs.forEach((x) => t.objectStore('clients').put(x)); ss.forEach((x) => t.objectStore('sessions').put(x));
-    ph.forEach(([p, b]) => { t.objectStore('pm').put({ key: p.key, sid: p.sid, cid: p.cid, phase: p.phase, shot: p.shot, at: p.at, saved: true }); t.objectStore('photos').put(b, p.key); });
+    ph.forEach(([p, b]) => { t.objectStore('pm').put({ key: p.key, sid: p.sid, cid: p.cid, phase: p.phase, shot: p.shot, at: p.at, taken: p.taken, saved: true }); t.objectStore('photos').put(b, p.key); });
     if (!D.set.centers.length && j.settings) t.objectStore('kv').put(j.settings, 'settings'); if (card) t.objectStore('kv').put(card, 'card');
   });
   return { c: cs.length, s: ss.length, p: ph.length };
@@ -365,7 +513,7 @@ async function vSet() {
   <h2>名片圖</h2><div class="card">${cb ? '<img id="ci" alt="名片" style="max-width:220px;border-radius:10px;display:block;margin-bottom:10px">' : '<p class="mute" style="margin-bottom:10px">會放在對比圖右下角。</p>'}<button id="cu">${cb ? '換一張' : '上傳名片'}</button><input type="file" id="cf" accept="image/*" hidden></div>
   <h2>LINE 名稱開頭</h2><form id="pf" class="row"><input name="prefix" aria-label="LINE 名稱開頭" value="${esc(D.set.prefix)}" style="flex:1;min-height:46px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:0 12px"><button>儲存</button></form>
   <h2>月子中心與價格</h2>${D.set.centers.map((c, i) => `<details class="card"><summary class="b" style="min-height:32px">${esc(c.name)}</summary>${cform(c, i)}</details>`).join('')}<details class="card"><summary class="b" style="min-height:32px">新增月子中心</summary>${cform({ items: [] }, -1)}</details>
-  <p class="mute" style="margin-top:20px">資料只存在這支手機，不會上傳。程式版本 1。</p>${tabs('設定')}`;
+  <p class="mute" style="margin-top:20px">資料只存在這支手機，不會上傳。程式版本 2。</p>${tabs('設定')}`;
   if (cb) $('#ci').src = url(cb);
   $('#cu').onclick = () => $('#cf').click(); $('#cf').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { const im = new Image(); im.src = url(f); await im.decode(); const k = Math.min(1, 1200 / im.naturalWidth), cv = document.createElement('canvas'); cv.width = im.naturalWidth * k; cv.height = im.naturalHeight * k; const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height); const b = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.92)); await tx(['kv'], (t) => { t.objectStore('kv').put(b, 'card'); }); vSet(); } catch { toast('這張圖打不開'); } };
   $('#pf').onsubmit = async (e) => { e.preventDefault(); D.set.prefix = new FormData(e.target).get('prefix').trim(); await putSet(); toast('已儲存'); };
@@ -382,7 +530,7 @@ const cform = (c, i) => `<form data-c="${i}" style="margin-top:10px">${field('na
 async function render() {
   stopCam(); urls.forEach((u) => URL.revokeObjectURL(u)); urls = [];
   const [v, ...a] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent); scrollTo(0, 0);
-  const R = { '': vHome, clients: vClients, new: () => vForm(), edit: vForm, c: vClient, up: vUp, plan: vPlan, s: vSession, cam: vCam, cmp: vCmp, backup: vBackup, set: vSet };
+  const R = { '': vHome, clients: vClients, new: () => vForm(), edit: vForm, c: vClient, up: vUp, plan: vPlan, s: vSession, cam: vCam, cmp: vCmp, edit2: vCmpEdit, backup: vBackup, set: vSet };
   try { await (R[v] || vHome)(...a); } catch (e) { console.error(e); app.innerHTML = `${head('這一頁打不開', '#/')}<div class="warn">${esc(e.message)}</div>`; }
 }
 addEventListener('hashchange', render);
