@@ -45,7 +45,7 @@ const center = (name) => D.set.centers.find((c) => c.name === name);
 const go = (h) => { location.hash = h; };
 let urls = [];
 const url = (b) => { const u = URL.createObjectURL(b); urls.push(u); return u; };
-let tt; const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.toggle('top', location.hash.startsWith('#/cam/')); t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2600); };
+let tt; const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.toggle('top', /^#\/(cam|edit2)\//.test(location.hash)); t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2600); };
 const head = (title, back, sub = '') => `<div class="head">${back !== null ? `<a class="btn plain" href="${esc(back)}" aria-label="返回"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></a>` : ''}<div><h1>${esc(title)}</h1>${sub ? `<div class="mute">${esc(sub)}</div>` : ''}</div></div>`;
 const tabs = (on) => `<nav class="tab"><div>${[['#/', '今天'], ['#/clients', '客戶'], ['#/backup', '備份'], ['#/set', '設定']].map(([h, t]) => `<a href="${h}" class="${t === on ? 'on' : ''}" ${t === on ? 'aria-current="page"' : ''}>${t}</a>`).join('')}</div></nav>`;
 const field = (n, label, v = '', type = 'text', extra = '') => `<label class="f">${label}<input name="${n}" type="${type}" value="${esc(v)}" ${extra}></label>`;
@@ -351,12 +351,12 @@ async function vCmp(id) {
   const opt = await cmpOpts(), cardBlob = await get('kv', 'card'), cardImg = cardBlob ? await loadImg(cardBlob) : null, img = {};
   if (location.hash !== my) return;
   const hasA = ok.some((k) => it.angles.includes(k)), hasS = ok.some((k) => it.sizes.includes(k));
-  app.innerHTML = `${head(c.name + '的對比圖', '#/s/' + id, `${s.item}，課前 ${md(base.date)}，課後 ${md(s.date)}`)}<canvas class="col" role="img" aria-label="課前課後對比圖，點一組照片可以編輯"></canvas>
-  <a class="btn full dark" id="ed" style="margin:10px 0 4px">編輯照片、線條和文字</a><p class="mute" style="margin-bottom:12px">也可以直接點上面的任一組照片。</p>
+  app.innerHTML = `${head(c.name + '的對比圖', '#/s/' + id, `${s.item}，課前 ${md(base.date)}，課後 ${md(s.date)}`)}<div class="tight"><canvas class="col wide" role="img" aria-label="課前課後對比圖，點一組照片可以編輯"></canvas>
+  <a class="btn full dark" id="ed" style="margin:10px 0 4px">編輯照片、線條和文字</a><p class="mute" style="margin-bottom:12px">也可以直接點上面任一張照片，會放大那一張。</p>
   <fieldset><legend>放哪些照片</legend>${hasA && hasS ? '<div class="grid3" style="margin-bottom:8px"><button data-set="a">體態</button><button data-set="s">尺寸</button><button data-set="all">全部</button></div>' : ''}${pick('ang', ok, sel, true)}${miss.length ? `<p class="mute" style="margin-top:6px">${miss.join('、')}還沒有成對的照片。</p>` : ''}</fieldset>
   <fieldset><legend>排列</legend>${pick('per', [['1', '一排一組'], ['2', '一排兩組']], String(s.cmp.per || (sel.length > 2 ? 2 : 1)))}</fieldset>
-  <fieldset><legend>照片上要顯示</legend>${pick('opt', [['badge', 'Before／After'], ['name', '客戶名字'], ['time', '拍攝日期時間'], ['label', '加「拍攝時間」四字'], ['date', '最下方日期'], ...(cardImg ? [['card', '名片']] : [])], Object.keys(opt).filter((k) => opt[k]), true)}<p class="mute" style="margin-top:6px">這裡一次改全部照片；只改一張，請進入編輯。要公開貼文時，記得先關掉客戶名字。${cardImg ? '' : '名片可以到「設定」上傳。'}</p></fieldset>
-  ${c.pub !== 'y' ? '<div class="warn">客戶沒有同意公開，這張圖只能傳給本人。</div>' : ''}<button class="full pri" id="share" disabled>分享到 LINE</button><div id="after"></div>`;
+  <fieldset><legend>照片上要顯示</legend>${pick('opt', [['badge', 'Before／After'], ['name', '客戶名字'], ['time', '拍攝日期時間'], ['label', '加「拍攝時間」四字'], ['date', '課前／課後日期'], ...(cardImg ? [['card', '名片']] : [])], Object.keys(opt).filter((k) => opt[k]), true)}<p class="mute" style="margin-top:6px">這裡一次改全部照片；只改一張，請進入編輯。要公開貼文時，記得先關掉客戶名字。${cardImg ? '' : '名片可以到「設定」上傳。'}</p></fieldset>
+  ${c.pub !== 'y' ? '<div class="warn">客戶沒有同意公開，這張圖只能傳給本人。</div>' : ''}<button class="full pri" id="share" disabled>分享到 LINE</button><div id="after"></div></div>`;
   const cv = $('canvas'), g = cv.getContext('2d'); let cells = [], file = null, run = 0;
   const per = () => s.cmp.per || (sel.length > 2 ? 2 : 1);
   async function draw() {
@@ -376,7 +376,7 @@ async function vCmp(id) {
     file = new File([b], `${s.cid}_${s.item}_${ymd(s.date)}_對比.jpg`, { type: 'image/jpeg' }); $('#share').disabled = false;
   }
   const setSel = async (v) => { sel = ok.filter((k) => v.includes(k)); s.cmp.sel = sel; $$('[name=ang]').forEach((z) => { z.checked = sel.includes(z.value); }); if (!s.cmp.per) $$('[name=per]').forEach((z) => { z.checked = +z.value === per(); }); await save('sessions', s); draw(); };
-  cv.onclick = (e) => { const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * cv.width / r.width, y = (e.clientY - r.top) * cv.height / r.height, q = cells.find((z) => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h); if (q) go(`#/edit2/${s.id}/${encodeURIComponent(q.k)}`); };
+  cv.onclick = (e) => { const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * cv.width / r.width, y = (e.clientY - r.top) * cv.height / r.height, q = cells.find((z) => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h); if (q) go(`#/edit2/${s.id}/${encodeURIComponent(q.k)}/${x > q.x + q.w / 2 ? 1 : 0}`); };
   $$('[data-set]').forEach((b) => { b.onclick = () => setSel(b.dataset.set === 'all' ? ok : ok.filter((k) => it[b.dataset.set === 'a' ? 'angles' : 'sizes'].includes(k))); });
   $$('[name=ang]').forEach((b) => { b.onchange = () => { const v = $$('[name=ang]').filter((z) => z.checked).map((z) => z.value); if (!v.length) { b.checked = true; return toast('至少選一張'); } setSel(v); }; });
   $$('[name=per]').forEach((b) => { b.onchange = async () => { s.cmp.per = +b.value; await save('sessions', s); draw(); }; });
@@ -386,18 +386,20 @@ async function vCmp(id) {
 }
 
 // ---- 對比圖編輯：縮放、旋轉、線條、文字 ----
-async function vCmpEdit(id, k) {
+async function vCmpEdit(id, k, side) {
   const s = sess(id), c = s && client(s.cid); if (!c || !hasPhotos(s)) return go('#/');
   const { base, ok, sel: shown } = cmpInfo(s), my = location.hash; if (!ok.includes(k)) return go('#/cmp/' + id);
   const opt = await cmpOpts(), img = await loadPairs(s, base, [k], 0); if (location.hash !== my) return;
   const marks = s.cmp.marks[k] ||= [], W = 1440, cw = W / (2 + 1 / CW), ch = cw * 4 / 3, gap = cw / CW;
   const adj = (j) => s.cmp.adj[`${k}|${j}`] ||= adj0();
-  let on = { p: 1 }, hist = [], before = null;
-  app.innerHTML = `<div class="head" style="margin-bottom:8px"><h1 class="grow" style="flex:1">編輯${esc(k)}</h1><button id="undo" disabled>復原</button><a class="btn pri" href="#/cmp/${s.id}">完成</a></div>
+  let view = side === '0' || side === '1' ? +side : side === '2' ? 2 : 1, on = { p: view === 2 ? 1 : view }, hist = [], before = null;
+  app.innerHTML = `<div class="edit"><h1 class="sr">編輯${esc(k)}</h1><div class="bar"><button id="undo" disabled>復原</button><div class="seg" role="group" aria-label="看哪一張">${[['0', 'Before'], ['1', 'After'], ['2', '一起看']].map(([v, t]) => `<button data-v="${v}">${t}</button>`).join('')}</div><a class="btn pri" href="#/cmp/${s.id}">完成</a></div>
+  <div class="stage"><canvas class="ed" role="img" aria-label="編輯中的${esc(k)}照片"></canvas></div>
   <div class="strip">${shown.concat(shown.includes(k) ? [] : [k]).map((x) => `<button data-go="${x}" class="${x === k ? 'dark' : ''}">${x}</button>`).join('')}</div>
-  <canvas class="col ed" height="${Math.round(ch)}" width="${W}" role="img" aria-label="編輯中的課前課後照片"></canvas>
-  <div class="tools"><button data-add="arrow">箭頭</button><button data-add="line">直線</button><button data-add="dash">虛線</button><button data-add="ring">圓圈</button><button data-add="text">文字</button><button data-st="time">時間</button><button data-st="name">名字</button></div><div id="panel"></div>`;
+  <div class="tools"><button data-add="arrow">箭頭</button><button data-add="line">直線</button><button data-add="dash">虛線</button><button data-add="ring">圓圈</button><button data-add="text">文字</button><button data-st="time">時間</button><button data-st="name">名字</button></div><div id="panel"></div></div>`;
   const cv = $('canvas'), g = cv.getContext('2d');
+  // 目前看到的範圍（以整組座標表示）和畫面換算
+  const vx = () => (view === 1 ? cw + gap : 0), vw = () => (view === 2 ? W : cw), u = (px) => px * vw() / (cv.clientWidth || 360);
   const O = { s, base, c, img, opt }, snap = () => JSON.stringify([s.cmp.adj[`${k}|0`] || adj0(), s.cmp.adj[`${k}|1`] || adj0(), marks, s.cmp.st]);
   const stv = () => s.cmp.st[`${k}|${on.p}|${on.st}`] ||= {};
   const stRect = (j, kind) => { const t = stampOf(O, k, j, kind); if (!t.on) return null; const b = stampBox(g, t, cw), x = j * (cw + gap) + b.x - b.w; return [x, b.y - b.f, b.w, b.f * 1.25]; };
@@ -407,23 +409,24 @@ async function vCmpEdit(id, k) {
   const handles = (m) => (m.t === 'text' ? [] : [[m.x1 * W, m.y1 * ch, 1], [m.x2 * W, m.y2 * ch, 2]]);
   let raf = 0; const draw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); };
   function paint() {
-    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#fff'; g.fillRect(0, 0, W, cv.height); drawPair(g, O, k, 0, 0, cw);
-    g.lineWidth = 8; g.strokeStyle = '#e3a33c';
-    if (on.m !== undefined) { const m = marks[on.m]; if (m.t === 'text') { const b = box(m); g.setLineDash([16, 10]); g.strokeRect(b[0] - 14, b[1] - 8, b[2] + 28, b[3] + 16); g.setLineDash([]); } for (const h of handles(m)) { g.beginPath(); g.arc(h[0], h[1], 26, 0, 7); g.fillStyle = '#ffffffd9'; g.fill(); g.stroke(); } } else if (on.st) { const b = stRect(on.p, on.st); if (b) { g.setLineDash([16, 10]); g.strokeRect(b[0] - 10, b[1] - 6, b[2] + 20, b[3] + 12); g.setLineDash([]); } } else g.strokeRect(on.p * (cw + gap) + 4, 4, cw - 8, ch - 8);
+    const z = cv.width / vw(); g.setTransform(z, 0, 0, z, -vx() * z, 0); g.fillStyle = '#fff'; g.fillRect(0, 0, W, ch); drawPair(g, O, k, 0, 0, cw);
+    g.lineWidth = u(2); g.strokeStyle = '#e3a33c';
+    if (on.m !== undefined) { const m = marks[on.m]; if (m.t === 'text') { const b = box(m); g.setLineDash([u(4), u(3)]); g.strokeRect(b[0] - 14, b[1] - 8, b[2] + 28, b[3] + 16); g.setLineDash([]); } for (const h of handles(m)) { g.beginPath(); g.arc(h[0], h[1], u(8), 0, 7); g.fillStyle = '#ffffffd9'; g.fill(); g.stroke(); } } else if (on.st) { const b = stRect(on.p, on.st); if (b) { g.setLineDash([u(4), u(3)]); g.strokeRect(b[0] - 10, b[1] - 6, b[2] + 20, b[3] + 12); g.setLineDash([]); } } else if (view === 2) g.strokeRect(on.p * (cw + gap) + u(1), u(1), cw - u(2), ch - u(2));
   }
+  const fit = () => { const S = $('.stage'), ratio = ch / vw(), w = Math.floor(Math.min(S.clientWidth, S.clientHeight / ratio)); cv.style.width = w + 'px'; cv.style.height = Math.round(w * ratio) + 'px'; cv.width = view === 2 ? W : 1080; cv.height = Math.round(cv.width * ratio); $$('[data-v]').forEach((b) => { b.classList.toggle('dark', +b.dataset.v === view); b.setAttribute('aria-pressed', +b.dataset.v === view); }); paint(); };
   const range = (n, label, min, max, step, v) => `<label class="rg"><span>${label}</span><input type="range" data-r="${n}" min="${min}" max="${max}" step="${step}" value="${v}"><output>${v}</output></label>`;
   function panel() {
-    const P = $('#panel');
+    const P = $('#panel'); P.scrollTop = 0;
     if (on.m !== undefined) {
       const m = marks[on.m], T = m.t === 'text';
-      P.innerHTML = `${T ? `<label class="f">文字<input id="tx" maxlength="40" value="${esc(m.text)}"></label>` : ''}<div class="cols">${COLORS.map(([v, n]) => `<button data-c="${v}" aria-label="${n}色" aria-pressed="${m.c === v}" style="background:${v}"></button>`).join('')}</div>${range('w', T ? '大小' : '粗細', T ? 4 : 2, T ? 30 : 16, 1, m.w)}<div class="grid2"><button id="dup">複製一個</button><button id="rm" class="danger">刪除</button></div><p class="mute" style="margin-top:8px">${T ? '拖曳文字可以移動。' : '拖曳線條可以移動，拖曳兩端圓點可以改方向和長短。'}點照片就回到調整照片。</p>`;
+      P.innerHTML = `${T ? `<label class="f">文字<input id="tx" maxlength="40" value="${esc(m.text)}"></label>` : ''}<div class="cols">${COLORS.map(([v, n]) => `<button data-c="${v}" aria-label="${n}色" aria-pressed="${m.c === v}" style="background:${v}"></button>`).join('')}<button id="rm" class="danger del">刪除</button></div>${range('w', T ? '大小' : '粗細', T ? 4 : 2, T ? 30 : 16, 1, m.w)}<button id="dup" class="full">複製一個</button><p class="mute" style="margin-top:8px">${T ? '拖曳文字可以移動。' : '拖曳線條可以移動，拖曳兩端圓點可以改方向和長短。'}點照片就回到調整照片。</p>`;
       if (T) { $('#tx').oninput = (e) => { begin(); m.text = e.target.value || ' '; draw(); }; $('#tx').onchange = commit; }
       $$('[data-c]').forEach((b) => { b.onclick = () => { begin(); m.c = b.dataset.c; commit(); panel(); draw(); }; });
-      $('#rm').onclick = () => { begin(); marks.splice(on.m, 1); on = { p: 1 }; commit(); panel(); draw(); };
+      $('#rm').onclick = () => { begin(); marks.splice(on.m, 1); on = { p: view === 2 ? 1 : view }; commit(); panel(); draw(); };
       $('#dup').onclick = () => { begin(); const n = { ...m }; for (const q of ['y1', 'y2']) if (n[q] !== undefined) n[q] = Math.min(0.97, n[q] + 0.08); marks.push(n); on = { m: marks.length - 1 }; commit(); panel(); draw(); };
     } else if (on.st) {
       const t = stampOf(O, k, on.p, on.st), T = on.st === 'time', p = metaOf(s, base, k, on.p), d = new Date(p.taken || p.at);
-      P.innerHTML = `<div class="b" style="margin-bottom:6px">${on.p ? 'After' : 'Before'} 的${T ? '拍攝時間' : '客戶名字'}</div>${T ? `<label class="f">時間<input id="tk" type="datetime-local" value="${iso(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}"></label><p class="${p.src === 'file' || !p.src ? 'bad' : 'mute'}" style="margin-bottom:8px">${SRC[p.src] || '舊版加入的照片，可能是加入 App 的時間，請確認。'}</p><button id="rd" class="full" style="margin-bottom:10px">從相簿原檔讀取時間</button><input type="file" id="rf" accept="image/*" hidden>${pick('lb', [['n', '純時間'], ['y', '加「拍攝時間」']], t.label ? 'y' : 'n')}<div style="height:8px"></div>${pick('fm', [['dt', '日期和時間'], ['d', '只有日期'], ['t', '只有時間']], t.fmt)}<div style="height:10px"></div>` : ''}<div class="cols">${COLORS.map(([v, n]) => `<button data-c="${v}" aria-label="${n}色" aria-pressed="${t.c === v}" style="background:${v}"></button>`).join('')}</div>${range('sw', '大小', 4, 14, 0.2, t.w)}<div class="grid2"><button id="all">樣式套用全部</button><button id="rm" class="danger">刪除這個</button></div><p class="mute" style="margin-top:8px">拖曳可以移動。刪除後，點照片再按「${T ? '時間' : '名字'}」就能加回來。</p>`;
+      P.innerHTML = `<div class="b" style="margin-bottom:6px">${on.p ? 'After' : 'Before'} 的${T ? '拍攝時間' : '客戶名字'}</div>${T ? `<label class="f">時間<input id="tk" type="datetime-local" value="${iso(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}"></label><p class="${p.src === 'file' || !p.src ? 'bad' : 'mute'}" style="margin-bottom:8px">${SRC[p.src] || '舊版加入的照片，可能是加入 App 的時間，請確認。'}</p><button id="rd" class="full" style="margin-bottom:10px">從相簿原檔讀取時間</button><input type="file" id="rf" accept="image/*" hidden>${pick('lb', [['n', '純時間'], ['y', '加「拍攝時間」']], t.label ? 'y' : 'n')}<div style="height:8px"></div>${pick('fm', [['dt', '日期和時間'], ['d', '只有日期'], ['t', '只有時間']], t.fmt)}<div style="height:10px"></div>` : ''}<div class="cols">${COLORS.map(([v, n]) => `<button data-c="${v}" aria-label="${n}色" aria-pressed="${t.c === v}" style="background:${v}"></button>`).join('')}<button id="rm" class="danger del">刪除</button></div>${range('sw', '大小', 4, 14, 0.2, t.w)}<button id="all" class="full">樣式套用全部</button><p class="mute" style="margin-top:8px">拖曳可以移動。刪除後，點照片再按「${T ? '時間' : '名字'}」就能加回來。</p>`;
       const put = (o) => { begin(); Object.assign(stv(), o); commit(); panel(); draw(); };
       $$('[data-c]').forEach((b) => { b.onclick = () => put({ c: b.dataset.c }); });
       $$('[name=lb]').forEach((b) => { b.onchange = () => put({ label: b.value === 'y' }); }); $$('[name=fm]').forEach((b) => { b.onchange = () => put({ fmt: b.value }); });
@@ -433,8 +436,7 @@ async function vCmpEdit(id, k) {
       if (T) { $('#tk').onchange = async (e) => { const v = new Date(e.target.value).getTime(); if (v) { await setT(v, 'edit'); toast('已改時間'); } }; $('#rd').onclick = () => $('#rf').click(); $('#rf').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const r = await fileTime(f); if (r.src === 'file') return toast('這個檔案沒有拍攝時間，請自己填'); await setT(r.t, r.src); toast('已讀到拍攝時間'); }; }
     } else {
       const a = adj(on.p);
-      P.innerHTML = `<div class="between" style="margin-bottom:6px"><span class="b">${on.p ? 'After 課後照' : 'Before 課前照'}</span><button id="sw">換另一張</button></div>${range('z', '大小', 50, 400, 1, Math.round(a.z * 100))}${range('r', '角度', -45, 45, 0.5, +a.r.toFixed(1))}<div class="grid2"><button id="q">轉 90 度</button><button id="rs">還原這張</button></div><p class="mute" style="margin:8px 0">單指拖曳移動，兩指縮放和旋轉。</p>`;
-      $('#sw').onclick = () => { on = { p: 1 - on.p }; panel(); draw(); };
+      P.innerHTML = `${range('z', '大小', 50, 400, 1, Math.round(a.z * 100))}${range('r', '角度', -45, 45, 0.5, +a.r.toFixed(1))}<div class="grid2"><button id="q">轉 90 度</button><button id="rs">還原這張</button></div><p class="mute" style="margin-top:6px">${view === 2 ? (on.p ? '正在調整 After。' : '正在調整 Before。') : ''}單指移動，兩指縮放和旋轉。</p>`;
       $('#q').onclick = () => { begin(); a.q = (a.q + 1) % 4; commit(); draw(); };
       $('#rs').onclick = () => { begin(); Object.assign(a, adj0()); commit(); panel(); draw(); };
     }
@@ -443,28 +445,30 @@ async function vCmpEdit(id, k) {
   $$('[data-add]').forEach((b) => { b.onclick = () => {
     begin(); const t = b.dataset.add, m = { t, c: '#d3281c', w: t === 'text' ? 10 : 6, x1: 0.58, y1: 0.4, x2: 0.72, y2: 0.5 };
     if (t === 'line' || t === 'dash') Object.assign(m, { x1: 0.05, x2: 0.95, y1: 0.5, y2: 0.5, c: '#ffd21f', w: 4 }); if (t === 'ring') Object.assign(m, { x1: 0.64, x2: 0.86, y1: 0.38, y2: 0.62 }); if (t === 'text') Object.assign(m, { x1: 0.75, y1: 0.25, text: '輸入文字' });
+    if (view !== 2) { if (t === 'line' || t === 'dash') Object.assign(m, view ? { x1: 0.53, x2: 0.97 } : { x1: 0.03, x2: 0.47 }); else if (!view) { m.x1 -= 0.5; m.x2 -= 0.5; } }
     marks.push(m); on = { m: marks.length - 1 }; commit(); panel(); draw(); if (t === 'text') { $('#tx').focus(); $('#tx').select(); }
   }; });
-  $$('[data-st]').forEach((b) => { b.onclick = () => { begin(); on = { st: b.dataset.st, p: on.p ?? 1 }; if (!stampOf(O, k, on.p, on.st).on) stv().on = true; commit(); panel(); draw(); }; });
-  $$('[data-go]').forEach((b) => { b.onclick = () => location.replace(`#/edit2/${s.id}/${encodeURIComponent(b.dataset.go)}`); });
+  $$('[data-st]').forEach((b) => { b.onclick = () => { begin(); on = { st: b.dataset.st, p: view === 2 ? on.p ?? 1 : view }; if (!stampOf(O, k, on.p, on.st).on) stv().on = true; commit(); panel(); draw(); }; });
+  $$('[data-go]').forEach((b) => { b.onclick = () => location.replace(`#/edit2/${s.id}/${encodeURIComponent(b.dataset.go)}/${view}`); });
+  $$('[data-v]').forEach((b) => { b.onclick = () => { view = +b.dataset.v; on = { p: view === 2 ? 1 : view }; panel(); fit(); }; });
   $('.strip .dark').scrollIntoView({ inline: 'center', block: 'nearest' });
-  $('#undo').onclick = async () => { const h = hist.pop(); if (!h) return; const [a, b, m, st] = JSON.parse(h); s.cmp.st = st; s.cmp.adj[`${k}|0`] = a; s.cmp.adj[`${k}|1`] = b; marks.splice(0, marks.length, ...m); on = { p: on.p ?? 1 }; $('#undo').disabled = !hist.length; panel(); draw(); await save('sessions', s); };
+  $('#undo').onclick = async () => { const h = hist.pop(); if (!h) return; const [a, b, m, st] = JSON.parse(h); s.cmp.st = st; s.cmp.adj[`${k}|0`] = a; s.cmp.adj[`${k}|1`] = b; marks.splice(0, marks.length, ...m); on = { p: view === 2 ? on.p ?? 1 : view }; $('#undo').disabled = !hist.length; panel(); draw(); await save('sessions', s); };
   // 手勢
   const pts = new Map(); let act = null;
-  const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * W / r.width]; };
+  const at = (e) => { const r = cv.getBoundingClientRect(); const z = vw() / r.width; return [(e.clientX - r.left) * z + vx(), (e.clientY - r.top) * z]; };
   const hit = ([x, y], m) => {
-    if (m.t === 'text') { const b = box(m); return x > b[0] - 24 && x < b[0] + b[2] + 24 && y > b[1] - 24 && y < b[1] + b[3] + 24; }
+    if (m.t === 'text') { const b = box(m); const e = u(8); return x > b[0] - e && x < b[0] + b[2] + e && y > b[1] - e && y < b[1] + b[3] + e; }
     const a = [m.x1 * W, m.y1 * ch], b = [m.x2 * W, m.y2 * ch];
-    if (m.t === 'ring') { const rx = Math.abs(b[0] - a[0]) / 2 || 1, ry = Math.abs(b[1] - a[1]) / 2 || 1, d = Math.hypot((x - (a[0] + b[0]) / 2) / rx, (y - (a[1] + b[1]) / 2) / ry); return Math.abs(d - 1) * Math.min(rx, ry) < 55; }
-    const L = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])) / L)); return Math.hypot(x - a[0] - t * (b[0] - a[0]), y - a[1] - t * (b[1] - a[1])) < 55;
+    if (m.t === 'ring') { const rx = Math.abs(b[0] - a[0]) / 2 || 1, ry = Math.abs(b[1] - a[1]) / 2 || 1, d = Math.hypot((x - (a[0] + b[0]) / 2) / rx, (y - (a[1] + b[1]) / 2) / ry); return Math.abs(d - 1) * Math.min(rx, ry) < u(15); }
+    const L = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])) / L)); return Math.hypot(x - a[0] - t * (b[0] - a[0]), y - a[1] - t * (b[1] - a[1])) < u(15);
   };
-  const stHit = (p) => { const j = p[0] > cw ? 1 : 0; for (const kind of ['time', 'name']) { const b = stRect(j, kind); if (b && p[0] > b[0] - 20 && p[0] < b[0] + b[2] + 20 && p[1] > b[1] - 14 && p[1] < b[1] + b[3] + 14) { on = { st: kind, p: j }; return true; } } return false; };
+  const stHit = (p) => { const j = p[0] > cw ? 1 : 0; for (const kind of ['time', 'name']) { const b = stRect(j, kind); if (b && p[0] > b[0] - u(6) && p[0] < b[0] + b[2] + u(6) && p[1] > b[1] - u(4) && p[1] < b[1] + b[3] + u(4)) { on = { st: kind, p: j }; return true; } } return false; };
   const two = () => { const [a, b] = [...pts.values()]; return { d: Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, t: Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
   const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
   cv.onpointerdown = (e) => {
     if (pts.size > 1) return; e.preventDefault(); document.activeElement?.blur?.(); cv.setPointerCapture?.(e.pointerId); const p = at(e); pts.set(e.pointerId, p); begin();
     if (pts.size === 2) { if (on.m !== undefined || on.st) on = { p: p[0] > W / 2 ? 1 : 0 }; act = { k: 'pinch', s: two(), a: { ...adj(on.p) } }; panel(); draw(); return; }
-    if (on.m !== undefined) { const h = handles(marks[on.m]).find((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 75); if (h) { act = { k: 'end', n: h[2] }; return; } }
+    if (on.m !== undefined) { const h = handles(marks[on.m]).find((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < u(20)); if (h) { act = { k: 'end', n: h[2] }; return; } }
     let n = on.m !== undefined && hit(p, marks[on.m]) ? on.m : -1; for (let i = marks.length - 1; n < 0 && i >= 0; i--) if (hit(p, marks[i])) n = i;
     if (n >= 0) { on = { m: n }; act = { k: 'move', p, m: { ...marks[n] } }; } else if (stHit(p)) { const b = stampBox(g, stampOf(O, k, on.p, on.st), cw); act = { k: 'st', p, x: b.x / cw, y: b.y / ch }; } else { on = { p: p[0] > cw ? 1 : 0 }; act = { k: 'pan', p, a: { ...adj(on.p) } }; }
     panel(); draw();
@@ -473,14 +477,14 @@ async function vCmpEdit(id, k) {
     if (!pts.has(e.pointerId) || !act) return; const p = at(e); pts.set(e.pointerId, p);
     if (act.k === 'pinch') { if (pts.size < 2) return; const q = two(), a = adj(on.p); let r = q.t - act.s.t; r = ((r + 540) % 360) - 180; r = Math.abs(r) < 4 ? 0 : r - Math.sign(r) * 4; let tot = act.a.q * 90 + act.a.r + r; const qq = Math.round(tot / 90); a.q = ((qq % 4) + 4) % 4; a.r = tot - qq * 90; a.z = clampN(act.a.z * q.d / act.s.d, 0.5, 4); a.x = clampN(act.a.x + (q.x - act.s.x) / cw, -0.9, 0.9); a.y = clampN(act.a.y + (q.y - act.s.y) / cw, -1.2, 1.2); }
     if (act.k === 'pan') { const a = adj(on.p); a.x = clampN(act.a.x + (p[0] - act.p[0]) / cw, -0.9, 0.9); a.y = clampN(act.a.y + (p[1] - act.p[1]) / cw, -1.2, 1.2); }
-    if (act.k === 'st' && Math.hypot(p[0] - act.p[0], p[1] - act.p[1]) > 12) { const v = stv(); v.x = clampN(act.x + (p[0] - act.p[0]) / cw, 0, 1); v.y = clampN(act.y + (p[1] - act.p[1]) / ch, 0, 1); }
+    if (act.k === 'st' && Math.hypot(p[0] - act.p[0], p[1] - act.p[1]) > u(3)) { const v = stv(); v.x = clampN(act.x + (p[0] - act.p[0]) / cw, 0, 1); v.y = clampN(act.y + (p[1] - act.p[1]) / ch, 0, 1); }
     if (act.k === 'move') { const m = marks[on.m], o = act.m, xs = [o.x1, o.x2].filter((v) => v !== undefined), ys = [o.y1, o.y2].filter((v) => v !== undefined), T = o.t === 'text', lox = T ? o.x1 : Math.min(...xs), hix = T ? o.x1 : Math.max(...xs), loy = T ? o.y1 : Math.min(...ys), hiy = T ? o.y1 : Math.max(...ys), dx = clampN((p[0] - act.p[0]) / W, -lox, 1 - hix), dy = clampN((p[1] - act.p[1]) / ch, -loy, 1 - hiy); m.x1 = o.x1 + dx; m.y1 = o.y1 + dy; m.x2 = o.x2 + dx; m.y2 = o.y2 + dy; }
     if (act.k === 'end') { const m = marks[on.m]; m['x' + act.n] = clampN(p[0] / W, 0, 1); let y = clampN(p[1] / ch, 0, 1); const oy = m['y' + (3 - act.n)]; if ((m.t === 'line' || m.t === 'dash') && Math.abs(y - oy) < 0.02) y = oy; m['y' + act.n] = y; }
     draw();
   };
   const up = (e) => { if (!pts.delete(e.pointerId)) return; if (pts.size) { act = null; return; } act = null; commit(); if (on.m === undefined && !on.st) panel(); };
   cv.onpointerup = up; cv.onpointercancel = up;
-  panel(); paint();
+  panel(); fit(); const ro = new ResizeObserver(() => { if (!cv.isConnected) return ro.disconnect(); if (!pts.size) fit(); }); ro.observe($('.stage'));
 }
 // 交出檔案：先用手機的分享選單，不支援就下載。取消分享回傳 false
 async function give(f) {
@@ -544,7 +548,7 @@ async function vSet() {
   <h2>名片圖</h2><div class="card">${cb ? '<img id="ci" alt="名片" style="max-width:220px;border-radius:10px;display:block;margin-bottom:10px">' : '<p class="mute" style="margin-bottom:10px">會放在對比圖右下角。</p>'}<button id="cu">${cb ? '換一張' : '上傳名片'}</button><input type="file" id="cf" accept="image/*" hidden></div>
   <h2>LINE 名稱開頭</h2><form id="pf" class="row"><input name="prefix" aria-label="LINE 名稱開頭" value="${esc(D.set.prefix)}" style="flex:1;min-height:46px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:0 12px"><button>儲存</button></form>
   <h2>月子中心與價格</h2>${D.set.centers.map((c, i) => `<details class="card"><summary class="b" style="min-height:32px">${esc(c.name)}</summary>${cform(c, i)}</details>`).join('')}<details class="card"><summary class="b" style="min-height:32px">新增月子中心</summary>${cform({ items: [] }, -1)}</details>
-  <p class="mute" style="margin-top:20px">資料只存在這支手機，不會上傳。程式版本 3。</p>${tabs('設定')}`;
+  <p class="mute" style="margin-top:20px">資料只存在這支手機，不會上傳。程式版本 4。</p>${tabs('設定')}`;
   if (cb) $('#ci').src = url(cb);
   $('#cu').onclick = () => $('#cf').click(); $('#cf').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { const im = new Image(); im.src = url(f); await im.decode(); const k = Math.min(1, 1200 / im.naturalWidth), cv = document.createElement('canvas'); cv.width = im.naturalWidth * k; cv.height = im.naturalHeight * k; const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height); const b = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.92)); await tx(['kv'], (t) => { t.objectStore('kv').put(b, 'card'); }); vSet(); } catch { toast('這張圖打不開'); } };
   $('#pf').onsubmit = async (e) => { e.preventDefault(); D.set.prefix = new FormData(e.target).get('prefix').trim(); await putSet(); toast('已儲存'); };

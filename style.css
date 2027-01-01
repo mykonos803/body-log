@@ -42,8 +42,17 @@ input[type=range]{width:100%;accent-color:var(--act)}
 
 [hidden]{display:none!important}
 #toast.top{bottom:auto;top:calc(env(safe-area-inset-top,0px) + 8px)}
-.strip{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px}.strip button{flex:none;min-height:44px;padding:6px 12px}
-canvas.ed{position:sticky;top:env(safe-area-inset-top);z-index:3;touch-action:none;border-radius:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-.tools{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0}.tools button{padding:6px 2px;font-size:15px}
-.rg{display:grid;grid-template-columns:40px 1fr 44px;align-items:center;gap:10px;min-height:46px;font-weight:600;font-size:14px}.rg output{text-align:right}.rg input{min-height:40px}
-.cols{display:flex;gap:10px;margin-bottom:6px}.cols button{width:46px;border-radius:50%;padding:0;border:2px solid var(--line)}.cols [aria-pressed=true]{outline:3px solid var(--act);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.edit{position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;flex-direction:column;gap:6px;padding:calc(env(safe-area-inset-top) + 6px) 0 env(safe-area-inset-bottom)}
+.edit>*{flex:none}.edit>:not(.stage){padding-left:10px;padding-right:10px}.edit button,.edit .btn{min-height:38px;padding:4px 10px;font-size:14px;border-radius:9px}
+.bar{display:flex;gap:8px;align-items:center;justify-content:space-between}.seg{display:flex}.seg button{border-radius:0;margin-left:-1.5px}.seg button:first-child{border-radius:9px 0 0 9px}.seg button:last-child{border-radius:0 9px 9px 0}
+.edit .stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#dce6e4}
+canvas.ed{display:block;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.strip{display:flex;gap:6px;overflow-x:auto}.edit .strip button{flex:none;min-height:34px}
+.tools{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.edit .tools button{padding:4px 0}
+#panel{height:clamp(128px,20vh,168px);overflow-y:auto;padding-bottom:8px}#panel .opts span{min-height:36px;padding:4px 10px;font-size:14px}#panel label.f{margin-bottom:6px}#panel label.f input{min-height:40px;padding:6px 10px}
+.rg{display:grid;grid-template-columns:36px 1fr 40px;align-items:center;gap:8px;min-height:38px;font-weight:600;font-size:14px}.rg output{text-align:right}.rg input{min-height:34px}
+.cols{display:flex;gap:12px;margin-bottom:4px;padding:3px}.edit .cols .del{width:auto;min-height:36px;border-radius:9px;padding:4px 14px;border:1.5px solid var(--warn);margin-left:auto}.edit .cols button:not(.del){width:34px;min-height:34px;border-radius:50%;padding:0;border:2px solid var(--line)}.cols [aria-pressed=true]{outline:3px solid var(--act);outline-offset:1px}
+canvas.col.wide{width:calc(100% + 32px);margin:0 -16px;border-radius:0}
+.tight button,.tight .btn{min-height:40px;padding:5px 10px;font-size:15px;border-radius:10px}.tight .opts{gap:6px}.tight .opts span{min-height:36px;padding:3px 10px;font-size:14px}.tight #share{min-height:48px;font-size:16px}
+#toast.top{top:calc(env(safe-area-inset-top,0px) + 54px)}
