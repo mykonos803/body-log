@@ -56,3 +56,5 @@ canvas.ed{display:block;touch-action:none;user-select:none;-webkit-user-select:n
 canvas.col.wide{width:calc(100% + 32px);margin:0 -16px;border-radius:0}
 .tight button,.tight .btn{min-height:40px;padding:5px 10px;font-size:15px;border-radius:10px}.tight .opts{gap:6px}.tight .opts span{min-height:36px;padding:3px 10px;font-size:14px}.tight #share{min-height:48px;font-size:16px}
 #toast.top{top:calc(env(safe-area-inset-top,0px) + 54px)}
+.course .opts span{min-height:40px;padding:4px 12px;font-size:15px}.course [data-rm]{min-height:38px;padding:4px 12px;font-size:14px}
+.course{border:1.5px solid var(--line)}

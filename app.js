@@ -16,6 +16,7 @@ const get = (store, key) => new Promise((ok, no) => { const r = db.transaction(s
 const all = (store) => new Promise((ok, no) => { const r = db.transaction(store).objectStore(store).getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 async function load() {
   const [clients, sessions, pm, set] = await Promise.all([all('clients'), all('sessions'), all('pm'), get('kv', 'settings')]);
+  clients.forEach(syncCourses);
   D = { clients, sessions, pm: new Map(pm.map((x) => [x.key, x])), set: set || { centers: [], prefix: '' } };
 }
 async function save(store, rec) {
@@ -81,56 +82,72 @@ function vClients() {
   <label class="f">搜尋<input id="q" type="search" placeholder="姓名、房號或編號"></label><div id="list">${[...D.clients].sort((a, b) => (a.left && a.left < iso() ? 1 : 0) - (b.left && b.left < iso() ? 1 : 0) || (b.u || 0) - (a.u || 0)).map(row).join('') || '<div class="card mute">還沒有客戶。</div>'}</div>${tabs('客戶')}`;
   $('#q').oninput = (e) => $$('#list [data-k]').forEach((x) => { x.hidden = !x.dataset.k.includes(e.target.value.trim().toLowerCase()); x.style.display = x.hidden ? 'none' : ''; });
 }
-function vForm(id) {
+function vForm(id, mode) {
   const c = id ? client(id) : { q: {} }; if (!c) return go('#/clients');
   if (!D.set.centers.length) { toast('請先設定月子中心'); return go('#/set'); }
   const q = c.q || {};
   app.innerHTML = `${head(id ? '修改客戶' : '新增客戶', id ? '#/c/' + encodeURIComponent(id) : '#/clients')}<form id="f" novalidate>
-  <h2>課程</h2><fieldset><legend>月子中心</legend>${pick('center', D.set.centers.map((x) => x.name), c.center)}</fieldset>
-  <div class="grid2">${field('name', '名字（必填）', c.name)}${field('room', '房號', c.room, 'text', 'autocapitalize="characters"')}${field('buy', '購買日期', c.buy || (id ? '' : iso()), 'date')}${field('first', '首次服務日', c.first || (id ? '' : iso()), 'date')}${field('lessons', '堂數（必填）', c.lessons, 'number', 'inputmode="numeric" min="1"')}${field('amount', id ? '已付總金額' : '特殊方案總價', id ? c.amount : '', 'number', `inputmode="numeric" placeholder="${id ? '' : '沒有就留空'}"`)}${field('prior', '用 App 前已上', c.prior || '', 'number', 'inputmode="numeric" placeholder="0 堂"')}${field('left', '離開月子中心日', c.left, 'date')}</div><div id="price" class="mute" style="margin-bottom:10px"></div>
+  <h2>客戶</h2><div class="grid2">${field('name', '名字（必填）', c.name)}${field('room', '房號', c.room, 'text', 'autocapitalize="characters"')}</div>${field('left', '離開月子中心日', c.left, 'date')}
+  <h2>課程</h2><div id="cs"></div><button type="button" id="addc" class="full">＋ 新增一筆加購課程</button>
   <h2>照片同意</h2><p class="mute" style="margin-bottom:8px">課程中會拍攝前後對比照，不會拍到臉部。</p>${yn('keep', '同意拍照，留作服務紀錄', c.keep)}${yn('pub', '同意公開用於網路媒體與社群', c.pub)}<p class="mute">不同意公開也可以預約，之後隨時能改。</p>
   <h2>基本資料</h2><div class="grid2">${field('phone', '連絡電話', c.phone, 'tel')}${field('age', '年齡', c.age, 'number', 'inputmode="numeric"')}${field('h', '身高 cm', c.h, 'number', 'inputmode="decimal" step="any"')}${field('w', '體重 kg', c.w, 'number', 'inputmode="decimal" step="any"')}${field('parity', '胎次', c.parity, 'number', 'inputmode="numeric"')}${field('birth', '最後生產日期', c.birth, 'date')}${field('hospital', '生產醫院', c.hospital)}${field('bw', '寶寶出生體重 g', c.bw, 'number', 'inputmode="numeric"')}</div>
   <fieldset><legend>生產方式</legend>${pick('delivery', ['自然產', '剖腹產'], c.delivery)}</fieldset><fieldset><legend>寶寶性別</legend>${pick('sex', ['男', '女'], c.sex)}</fieldset>
   <h2>身體狀況</h2>${yn('leak', '咳嗽、打噴嚏、大笑或跑步時，會漏尿嗎？', q.leak)}${yn('back', '常腰酸背痛，或久站時腰痛加劇嗎？', q.back)}${yn('asym', '照鏡子看腰部以下，兩邊會不對稱嗎？例如髖關節突出、臀部大小不同', q.asym)}
   <h2>服務前安全確認</h2>${yn('wound', '有傷口未癒合、異常出血、發燒或單側小腿腫痛嗎？', q.wound)}${yn('doc', '醫師曾要求避免按壓或運動嗎？', q.doc)}<div id="safe" class="warn" hidden>先請客戶詢問醫師，確認可以後再安排服務。</div>
-  <h2>付款與備註</h2><fieldset><legend>付款方式</legend>${pick('pay', ['轉帳', '現金', '其他'], c.pay)}</fieldset>${field('last5', '帳號後五碼（轉帳才填）', c.last5, 'text', 'inputmode="numeric" maxlength="5"')}<label class="f">備註<textarea name="note" rows="3">${esc(c.note)}</textarea></label>
+  <h2>備註</h2><label class="f">備註<textarea name="note" rows="3">${esc(c.note)}</textarea></label>
   <button class="full pri">${id ? '儲存' : '建立客戶'}</button></form>`;
   const f = $('#f'), val = (n) => String(new FormData(f).get(n) ?? '').trim();
+  let seq = 0; const box = $('#cs'), blocks = () => $$('.course', box);
+  const renum = () => { const b = blocks(); b.forEach((x, i) => { $('.ct', x).textContent = b.length > 1 ? `第 ${i + 1} 筆課程` : '課程內容'; $('[data-rm]', x).hidden = b.length < 2; $('.pr', x).hidden = i > 0; }); };
+  const addBlock = (k) => {
+    const n = ++seq, t = document.createElement('div'); t.className = 'card course'; t.dataset.n = n; t.dataset.id = k.id || '';
+    t.innerHTML = `<div class="between" style="margin-bottom:8px"><span class="big ct"></span><button type="button" class="danger" data-rm>移除</button></div><fieldset><legend>月子中心</legend>${pick('center' + n, D.set.centers.map((x) => x.name), k.center)}</fieldset><fieldset><legend>課程內容（可複選）</legend>${pick('items' + n, Object.keys(ITEMS), k.items, true)}</fieldset>
+    <div class="grid2">${field('buy' + n, '購買日期', k.buy, 'date')}${field('first' + n, '首次服務日', k.first, 'date')}${field('lessons' + n, '堂數（必填）', k.lessons, 'number', 'inputmode="numeric" min="1"')}<div class="pr">${field('prior' + n, '用 App 前已上', k.prior || '', 'number', 'inputmode="numeric" placeholder="0 堂"')}</div>${field('amount' + n, '客戶付款金額', k.amount, 'number', 'inputmode="numeric" placeholder="留空用定價"')}${field('got' + n, '實際拿到金額', k.got, 'number', 'inputmode="numeric" placeholder="還沒拿到就留空"')}</div><div class="mute pv" style="margin-bottom:10px"></div>
+    <fieldset><legend>付款方式</legend>${pick('pay' + n, ['轉帳', '現金', '其他'], k.pay)}</fieldset>${field('last5' + n, '帳號後五碼（轉帳才填）', k.last5, 'text', 'inputmode="numeric" maxlength="5"')}`;
+    $('[data-rm]', t).onclick = () => { if (k.id && !confirm('移除這筆課程？按「儲存」後才會生效。服務紀錄不會刪除。')) return; t.remove(); renum(); sync(); };
+    box.append(t); renum(); return t;
+  };
   const sync = () => {
     $('#safe').hidden = !SAFETY.some((k) => val(k) === 'y');
-    if (!id) { const n = +val('lessons'), p = n > 0 && center(val('center')) ? listPrice(center(val('center')), n) : null; $('#price').textContent = p === null ? '' : `定價 ${money(p)}${val('amount') ? `，這位收 ${money(+val('amount'))}` : ''}`; }
+    blocks().forEach((b) => { const n = b.dataset.n, ct = center(val('center' + n)), q = +val('lessons' + n), p = ct && q > 0 ? listPrice(ct, q) : null; $$('[name^=items]', b).forEach((x) => { x.parentElement.hidden = !!ct && !ct.items.includes(x.value) && !x.checked; }); $('.pv', b).textContent = p === null ? '' : `定價 ${money(p)}`; });
   };
-  f.oninput = sync; sync();
+  const fresh = () => ({ center: c.center, buy: iso(), first: id ? '' : iso(), items: [] });
+  (c.courses || [fresh()]).forEach(addBlock); f.oninput = sync;
+  $('#addc').hidden = !id; $('#addc').onclick = () => { addBlock(fresh()).scrollIntoView({ block: 'start' }); sync(); };
+  sync(); if (id && mode === 'new') $('#addc').click();
   f.onsubmit = async (e) => {
-    e.preventDefault();
-    const n = Math.floor(+val('lessons')), ct = center(val('center'));
-    if (!val('name')) return toast('請填名字');
-    if (!ct) return toast('請選月子中心');
-    if (!(n > 0)) return toast('請填堂數');
-    const amt = val('amount') !== '' ? +val('amount') : id ? c.amount : listPrice(ct, n);
-    if (amt === null || !(amt >= 0)) return toast('這個堂數沒有定價，請填總價');
-    const o = { ...c, id: id || nextId(ct.code, D.clients), center: ct.name, lessons: n, amount: amt, prior: +val('prior') || 0, q: {} };
-    for (const k of ['name', 'room', 'buy', 'first', 'left', 'keep', 'pub', 'phone', 'age', 'h', 'w', 'parity', 'birth', 'hospital', 'bw', 'delivery', 'sex', 'pay', 'last5', 'note']) o[k] = val(k);
+    e.preventDefault(); if (!val('name')) return toast('請填名字');
+    const courses = [];
+    for (const [i, b] of blocks().entries()) {
+      const n = b.dataset.n, at = blocks().length > 1 ? `第 ${i + 1} 筆課程：` : '', ct = center(val('center' + n)), q = Math.floor(+val('lessons' + n)), old = (c.courses || []).find((x) => x.id === b.dataset.id) || {};
+      if (!ct) return toast(at + '請選月子中心'); if (!(q > 0)) return toast(at + '請填堂數');
+      const amt = val('amount' + n) !== '' ? +val('amount' + n) : listPrice(ct, q), got = val('got' + n);
+      if (amt === null || !(amt >= 0)) return toast(at + '這個堂數沒有定價，請填客戶付款金額'); if (got !== '' && !(+got >= 0)) return toast(at + '實際拿到金額不正確');
+      courses.push({ ...old, id: old.id || Date.now().toString(36) + i, center: ct.name, items: new FormData(f).getAll('items' + n), buy: val('buy' + n), first: val('first' + n), lessons: q, amount: amt, got: got === '' ? '' : +got, prior: i ? 0 : +val('prior' + n) || 0, pay: val('pay' + n), last5: val('last5' + n) });
+    }
+    const o = { ...c, id: id || nextId(center(courses[0].center).code, D.clients), courses, q: {} };
+    for (const k of ['name', 'room', 'left', 'keep', 'pub', 'phone', 'age', 'h', 'w', 'parity', 'birth', 'hospital', 'bw', 'delivery', 'sex', 'note']) o[k] = val(k);
     for (const k of ['leak', 'back', 'asym', ...SAFETY]) o.q[k] = val(k);
-    if (!id) o.log = [{ date: o.buy || iso(), to: n, pay: amt }];
-    await save('clients', o); toast(id ? '已儲存' : `已建立 ${o.id}`); go('#/c/' + encodeURIComponent(o.id));
+    await save('clients', syncCourses(o)); toast(id ? '已儲存' : `已建立 ${o.id}`); go('#/c/' + encodeURIComponent(o.id));
   };
 }
 const risky = (c) => SAFETY.some((k) => c.q?.[k] === 'y');
 function vClient(id) {
   const c = client(id); if (!c) return go('#/clients');
-  const ss = D.sessions.filter((s) => s.cid === id).sort(order), r = left(c, D.sessions), out = c.left && c.left < iso(), ln = lineName(c, center(c.center), D.set.prefix);
+  const ss = D.sessions.filter((s) => s.cid === id).sort(order), r = left(c, D.sessions), out = c.left && c.left < iso(), ln = lineName(c, center(c.center), D.set.prefix), sum = courseSum(c, D.sessions), miss = sum.filter((x) => x.got === null).length;
   const cols = ss.flatMap((s) => phases(s).filter((p) => Object.values(s.m?.[p] || {}).some((v) => v !== '' && v != null)).map((p) => ({ s, p })));
   const names = Object.values(ITEMS).flatMap((i) => [...i.sizes, ...i.nums]);
   const val = (x, k) => { const v = x.s.m[x.p][k]; return v === '' || v == null ? null : +v; };
   const rows = names.map((k) => { const v = cols.filter((x) => val(x, k) !== null); if (!v.length) return ''; const a = val(v[0], k), b = val(v.at(-1), k), d = +(b - a).toFixed(1); return `<tr><td>${k}</td><td>${a}<div class="mute">${md(v[0].s.date)} ${PHASE[v[0].p]}</div></td><td>${b}<div class="mute">${md(v.at(-1).s.date)} ${PHASE[v.at(-1).p]}</div></td><td class="b">${d > 0 ? '+' : ''}${d} ${k === '幾指分離' ? '指' : 'cm'}</td></tr>`; }).join('');
   app.innerHTML = `${head(c.name, '#/clients', `${c.id}，${c.center}${c.room ? ' ' + c.room + ' 房' : ''}`)}
   ${risky(c) ? '<div class="warn">安全確認有勾「是」。先請客戶詢問醫師，確認可以後再安排服務。</div>' : ''}
-  <div class="card hero between"><div><div class="big">${c.lessons} 堂剩 ${r} 堂</div><div class="mute">已付 ${money(c.amount)}${c.birth ? `，今天產後 ${days(iso(), c.birth)} 天` : ''}</div></div>${out ? '<div class="mute">已離開，不可續購</div>' : `<a class="btn" href="#/up/${encodeURIComponent(id)}">加購</a>`}</div>
+  <div class="card hero between"><div><div class="big">${c.lessons} 堂剩 ${r} 堂</div><div class="mute">客戶付款 ${money(c.amount)}${c.birth ? `，今天產後 ${days(iso(), c.birth)} 天` : ''}</div></div>${out ? '<div class="mute">已離開，不可續購</div>' : `<a class="btn" href="#/up/${encodeURIComponent(id)}">加購</a>`}</div>
   ${r < 0 ? '<div class="warn">排課超過購買的堂數。</div>' : ''}
   <div class="card between"><div><div class="mute">LINE 名稱${ln.length > 20 ? `（${ln.length} 字，超過 20 字）` : ''}</div><div class="b" style="overflow-wrap:anywhere">${esc(ln)}</div></div><button id="copy">複製</button></div>
   <a class="btn full pri" href="#/plan/${encodeURIComponent(id)}">排課</a>
-  <h2>服務紀錄</h2>${[...ss].reverse().map((s) => `<a class="card between" href="#/s/${s.id}"><div><div class="b">${esc(s.item)}，第 ${nth(s, D.sessions)} 次</div><div class="mute">${md(s.date)} ${esc(s.time)}</div></div><div class="mute">${hasPhotos(s) ? `${state(s).have}/${state(s).need} 張` : '免拍照'}</div></a>`).join('') || '<div class="card mute">還沒有排課。</div>'}
+  <h2>課程</h2>${sum.map((x, i) => `<a class="card" href="#/edit/${encodeURIComponent(id)}"><div class="between"><span class="b">${sum.length > 1 ? `第 ${i + 1} 筆，` : ''}${esc(x.k.center)} ${x.k.lessons} 堂</span><span class="${x.used >= x.k.lessons ? 'ok' : 'mute'}">${x.used < x.k.lessons ? `已排 ${x.used} 堂` : x.list.some((q) => q.date > iso()) ? '已排滿' : '已上完'}</span></div><div class="mute">${[x.k.buy && md(x.k.buy) + ' 購買', (x.k.items || []).join('、')].filter(Boolean).map(esc).join('，')}</div><div class="between" style="margin-top:4px"><span>客戶付款 ${money(x.k.amount)}</span><span class="${x.got === null ? 'bad' : 'b'}">${x.got === null ? '實際拿到：未填' : '實際拿到 ' + money(x.got)}</span></div></a>`).join('')}
+  ${sum.length > 1 ? `<div class="card between"><span class="b">合計實際拿到</span><span class="b">${money(sum.reduce((a, x) => a + (x.got || 0), 0))}${miss ? `<span class="mute">，${miss} 筆未填</span>` : ''}</span></div>` : ''}<a class="btn full" href="#/edit/${encodeURIComponent(id)}/new">＋ 新增一筆加購課程</a>
+  <h2>服務紀錄</h2>${[...ss].reverse().map((s) => `<a class="card between" href="#/s/${s.id}"><div><div class="b">${esc(s.item)}，第 ${nth(s, D.sessions)} 次</div><div class="mute">${md(s.date)} ${esc(s.time)}${s.got !== undefined && s.got !== '' ? `，實際拿到 ${money(s.got)}` : ''}</div></div><div class="mute">${hasPhotos(s) ? `${state(s).have}/${state(s).need} 張` : '免拍照'}</div></a>`).join('') || '<div class="card mute">還沒有排課。</div>'}
   ${rows ? `<h2>量測變化</h2><div class="card"><table><thead><tr><th>部位</th><th>最早</th><th>最近</th><th>差</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
   <h2>照片同意</h2><div class="card"><div class="between"><span>留作服務紀錄</span><span class="${c.keep === 'y' ? 'ok' : 'bad'}">${c.keep === 'y' ? '同意' : c.keep === 'n' ? '不同意' : '未填'}</span></div><div class="between"><span>公開宣傳</span><span class="${c.pub === 'y' ? 'ok' : 'bad'}">${c.pub === 'y' ? '同意' : c.pub === 'n' ? '不同意' : '未填'}</span></div></div>
   ${c.note ? `<div class="card" style="white-space:pre-wrap">${esc(c.note)}</div>` : ''}
@@ -144,13 +161,13 @@ function vClient(id) {
 }
 function vUp(id) {
   const c = client(id); if (!c) return go('#/clients');
-  const o = upsell(center(c.center), c.lessons, c.amount, iso(), c.left);
+  const k0 = c.courses.at(-1), o = upsell(center(k0.center), k0.lessons, k0.amount, iso(), c.left), many = c.courses.length > 1;
   let i = 0;
   const draw = () => {
-    app.innerHTML = `${head('加購課程', '#/c/' + encodeURIComponent(id), `${c.name}，目前 ${c.lessons} 堂，已付 ${money(c.amount)}`)}
-    ${o.length ? o.map((x, k) => `<button class="card between full" data-i="${k}" aria-pressed="${k === i}" style="border:2px solid ${k === i ? 'var(--brand)' : '#fff'};color:var(--ink);text-align:left"><span><span class="big" style="display:block">${x.add <= 2 && !tiersOf(center(c.center)).some((t) => t.n === x.to) ? `加 ${x.add} 堂` : `改成 ${x.to} 堂`}</span><span class="mute">加購後共 ${x.to} 堂，多 ${x.add} 堂</span></span><span class="big">${money(x.pay)}</span></button>`).join('') + `<div class="card"><div class="between"><span class="b">這次要收</span><span style="font-size:28px;font-weight:700">${money(o[i].pay)}</span></div><div class="mute">${o[i].why}</div><div class="mute">加購後共 ${o[i].to} 堂，總額 ${money(c.amount + o[i].pay)}</div></div><button class="full pri" id="ok">確認加購</button>` : '<div class="card">目前沒有可以加購的方案。客戶已離開月子中心、已是最高方案，或還沒設定價格。</div>'}`;
+    app.innerHTML = `${head('加購課程', '#/c/' + encodeURIComponent(id), `${c.name}，${many ? '最新一筆' : '目前'} ${k0.lessons} 堂，客戶已付 ${money(k0.amount)}`)}<div class="card"><div class="b">補差額或加 1、2 堂</div><div class="mute">會併進${many ? '最新一筆' : '目前這筆'}課程。如果已經上完、要重新買一組，請按最下面的「新增一筆」。</div></div>
+    ${o.length ? o.map((x, k) => `<button class="card between full" data-i="${k}" aria-pressed="${k === i}" style="border:2px solid ${k === i ? 'var(--brand)' : '#fff'};color:var(--ink);text-align:left"><span><span class="big" style="display:block">${x.add <= 2 && !tiersOf(center(k0.center)).some((t) => t.n === x.to) ? `加 ${x.add} 堂` : `改成 ${x.to} 堂`}</span><span class="mute">加購後共 ${x.to} 堂，多 ${x.add} 堂</span></span><span class="big">${money(x.pay)}</span></button>`).join('') + `<div class="card"><div class="between"><span class="b">這次要收</span><span style="font-size:28px;font-weight:700">${money(o[i].pay)}</span></div><div class="mute">${o[i].why}</div><div class="mute">加購後共 ${o[i].to} 堂，總額 ${money(k0.amount + o[i].pay)}</div></div><button class="full pri" id="ok">確認加購</button>` : '<div class="card">目前沒有可以加購的方案。客戶已離開月子中心、已是最高方案，或還沒設定價格。</div>'}<a class="btn full" style="margin-top:10px" href="#/edit/${encodeURIComponent(id)}/new">＋ 新增一筆加購課程</a>`;
     $$('[data-i]').forEach((b) => { b.onclick = () => { i = +b.dataset.i; draw(); }; });
-    if ($('#ok')) $('#ok').onclick = async (e) => { e.target.disabled = true; const x = o[i]; await save('clients', { ...c, lessons: x.to, amount: c.amount + x.pay, log: [...(c.log || []), { date: iso(), to: x.to, pay: x.pay }] }); toast(`已改成 ${x.to} 堂`); go('#/c/' + encodeURIComponent(id)); };
+    if ($('#ok')) $('#ok').onclick = async (e) => { e.target.disabled = true; const x = o[i]; await save('clients', syncCourses({ ...c, courses: [...c.courses.slice(0, -1), { ...k0, lessons: x.to, amount: k0.amount + x.pay }], log: [...(c.log || []), { date: iso(), to: x.to, pay: x.pay }] })); toast(k0.got !== '' ? `已改成 ${x.to} 堂，記得更新實際拿到金額` : `已改成 ${x.to} 堂`); go('#/c/' + encodeURIComponent(id)); };
   };
   draw();
 }
@@ -190,13 +207,14 @@ async function vSession(id) {
   const block = (p) => `<h2>${PHASE[p]}照</h2><div class="thumbs">${shotsOf(s.item).map((k) => `<button class="thumb ${D.pm.has(pkey(s.id, p, k)) ? 'has' : ''}" data-p="${p}" data-k="${k}" aria-label="${PHASE[p]} ${k}">${D.pm.has(pkey(s.id, p, k)) ? `<img alt=""><b>${k}</b>` : k}</button>`).join('')}</div><a class="btn full dark" style="margin-top:10px" href="#/cam/${s.id}/${p}">拍${PHASE[p]}照</a>`;
   const mk = [...ITEMS[s.item].sizes, ...ITEMS[s.item].nums];
   app.innerHTML = `${head(c.name, '#/c/' + encodeURIComponent(c.id), `${s.item}第 ${n} 次，${md(s.date)} ${s.time}${c.birth ? `，產後 ${days(s.date, c.birth)} 天` : ''}`)}
+  <div class="card between"><div><div class="b">${esc(s.item)}，${md(s.date)} ${esc(s.time)}</div><div class="mute">${s.got !== undefined && s.got !== '' ? '這堂實際拿到 ' + money(s.got) : '可改項目、日期、時間和金額'}</div></div><a class="btn" href="#/sedit/${s.id}">修改</a></div>
   ${hasPhotos(s) ? `${c.keep !== 'y' ? `<div class="warn">客戶還沒同意拍照留存，不能拍照。<br><a href="#/edit/${encodeURIComponent(c.id)}">去填同意</a></div>` : ''}
   <div class="steps"><div class="${x.shot ? 'on' : ''}">已拍 ${x.have}/${x.need}</div><div class="${x.shared ? 'on' : ''}">已拼圖</div><div class="${x.shared ? 'on' : ''}">已傳</div><div class="${x.saved ? 'on' : ''}">已備份</div></div>
   <label class="q"><span class="t">這次要拍課前照<br><span class="mute">第一次才需要，當作之後的對比基準</span></span><input type="checkbox" id="bf" style="width:26px;height:26px" ${s.before ? 'checked' : ''}></label>
   ${c.keep === 'y' ? phases(s).map(block).join('') : ''}
   <h2>量測</h2><div class="card"><table><thead><tr><th>部位</th>${phases(s).map((p) => `<th>${PHASE[p]}</th>`).join('')}</tr></thead><tbody>${mk.map((k) => `<tr><td>${k}<span class="mute"> ${k === '幾指分離' ? '指' : 'cm'}</span></td>${phases(s).map((p) => `<td><input aria-label="${PHASE[p]} ${k}" data-m="${p}" data-k="${k}" type="number" step="any" inputmode="decimal" value="${esc(s.m?.[p]?.[k])}" style="width:88px;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 8px;text-align:right;background:#fff"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
   <a class="btn full pri" href="#/cmp/${s.id}">做對比圖</a>` : '<div class="card">這個項目免拍照，也不用量測。</div>'}
-  <div style="margin-top:20px"><button class="full danger" id="del">刪除這堂課</button></div>${tabs('')}`;
+  ${s.note ? `<div class="card" style="margin-top:12px;white-space:pre-wrap">${esc(s.note)}</div>` : ''}<div style="margin-top:20px"><button class="full danger" id="del">刪除這堂課</button></div>${tabs('')}`;
   $('#del').onclick = async () => { if (!confirm('刪除這堂課和它的照片？刪除後無法復原。')) return; await dropSession(s); toast('已刪除'); go('#/c/' + encodeURIComponent(c.id)); };
   if (!hasPhotos(s)) return;
   $('#bf').onchange = async (e) => {
@@ -208,6 +226,24 @@ async function vSession(id) {
     b.onclick = () => go(`#/cam/${s.id}/${b.dataset.p}/${encodeURIComponent(b.dataset.k)}`);
     if (b.classList.contains('has')) { const blob = await get('photos', pkey(s.id, b.dataset.p, b.dataset.k)); if (location.hash !== my) return; if (blob) $('img', b).src = url(blob); }
   }
+}
+
+function vSessEdit(id) {
+  const s = sess(id), c = s && client(s.cid); if (!c) return go('#/');
+  const can = Object.keys(ITEMS).filter((x) => x === s.item || (center(c.center)?.items || Object.keys(ITEMS)).includes(x));
+  app.innerHTML = `${head('修改服務紀錄', '#/s/' + id, c.name)}<form id="f" novalidate><fieldset><legend>項目</legend>${pick('item', can, s.item)}</fieldset><div class="grid2">${field('date', '日期', s.date, 'date')}${field('time', '開始時間', s.time, 'time')}</div>${field('got', '這堂實際拿到金額', s.got, 'number', 'inputmode="numeric" placeholder="整筆課程一起算的話就留空"')}<p class="mute" style="margin-bottom:10px">課程那邊已經填了「實際拿到金額」，就以課程的為準，不會重複加。</p><label class="f">備註<textarea name="note" rows="3">${esc(s.note)}</textarea></label><button class="full pri">儲存</button></form>`;
+  $('#f').onsubmit = async (e) => {
+    e.preventDefault(); const d = new FormData(e.target), item = d.get('item'), date = d.get('date'), time = d.get('time'), got = d.get('got').trim();
+    if (!date || !time) return toast('請填日期和時間'); if (got !== '' && !(+got >= 0)) return toast('金額不正確');
+    const n = { ...s, date, time, got: got === '' ? '' : +got, note: d.get('note').trim() };
+    if (item !== s.item) {
+      const ph = [...D.pm.values()].filter((p) => p.sid === id).map((p) => p.key), had = ph.length || Object.values(s.m || {}).some((m) => Object.values(m).some((v) => v !== ''));
+      if (had && !confirm(`改成${item}會刪除這堂${s.item}的 ${ph.length} 張照片和量測，刪除後無法復原。確定要改嗎？`)) return;
+      if (ph.length) await dropPhotos(ph);
+      Object.assign(n, { item, m: { before: {}, after: {} }, shared: null, before: ITEMS[item].angles.length > 0 && !D.sessions.some((x) => x.id !== id && x.cid === s.cid && x.item === item) }); delete n.cmp;
+    }
+    await save('sessions', n); toast('已儲存'); go('#/s/' + id);
+  };
 }
 
 // ---- 相機 ----
@@ -548,15 +584,15 @@ async function vSet() {
   <h2>名片圖</h2><div class="card">${cb ? '<img id="ci" alt="名片" style="max-width:220px;border-radius:10px;display:block;margin-bottom:10px">' : '<p class="mute" style="margin-bottom:10px">會放在對比圖右下角。</p>'}<button id="cu">${cb ? '換一張' : '上傳名片'}</button><input type="file" id="cf" accept="image/*" hidden></div>
   <h2>LINE 名稱開頭</h2><form id="pf" class="row"><input name="prefix" aria-label="LINE 名稱開頭" value="${esc(D.set.prefix)}" style="flex:1;min-height:46px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:0 12px"><button>儲存</button></form>
   <h2>月子中心與價格</h2>${D.set.centers.map((c, i) => `<details class="card"><summary class="b" style="min-height:32px">${esc(c.name)}</summary>${cform(c, i)}</details>`).join('')}<details class="card"><summary class="b" style="min-height:32px">新增月子中心</summary>${cform({ items: [] }, -1)}</details>
-  <p class="mute" style="margin-top:20px">資料只存在這支手機，不會上傳。程式版本 4。</p>${tabs('設定')}`;
+  <p class="mute" style="margin-top:20px">資料只存在這支手機，不會上傳。程式版本 5。</p>${tabs('設定')}`;
   if (cb) $('#ci').src = url(cb);
   $('#cu').onclick = () => $('#cf').click(); $('#cf').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { const im = new Image(); im.src = url(f); await im.decode(); const k = Math.min(1, 1200 / im.naturalWidth), cv = document.createElement('canvas'); cv.width = im.naturalWidth * k; cv.height = im.naturalHeight * k; const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height); const b = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.92)); await tx(['kv'], (t) => { t.objectStore('kv').put(b, 'card'); }); vSet(); } catch { toast('這張圖打不開'); } };
   $('#pf').onsubmit = async (e) => { e.preventDefault(); D.set.prefix = new FormData(e.target).get('prefix').trim(); await putSet(); toast('已儲存'); };
   $('#exp').onclick = () => give(new File([JSON.stringify({ app: 'body-log-settings', ...D.set }, null, 1)], '整體紀錄設定.json', { type: 'application/json' }));
   $('#imp').onclick = () => $('#sf').click(); $('#sf').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.app !== 'body-log-settings' || !Array.isArray(j.centers) || !j.centers.length) throw 0; D.set = { prefix: String(j.prefix || ''), centers: j.centers.map((c) => ({ name: String(c.name), code: String(c.code), short: String(c.short || ''), items: (c.items || []).filter((x) => ITEMS[x]), single: !!c.single, prices: (c.prices || []).map((x) => ({ n: +x.n, p: +x.p })).filter((x) => x.n > 0 && x.p >= 0) })) }; await putSet(); toast(`已匯入 ${D.set.centers.length} 間月子中心`); vSet(); } catch { toast('這不是設定檔'); } };
   $$('form[data-c]').forEach((f) => {
-    f.onsubmit = async (e) => { e.preventDefault(); const d = new FormData(f), i = +f.dataset.c, p = parseTiers(d.get('prices')), name = d.get('name').trim(), code = d.get('code').trim().toUpperCase(); if (!name || !/^[A-Z]{1,4}$/.test(code)) return toast('名稱必填，代碼用 1 到 4 個英文字母'); if (!p) return toast('價格請寫成 1=3000，3=9000'); if (D.set.centers.some((x, n) => n !== i && (x.name === name || x.code === code))) return toast('名稱或代碼重複了'); const o = { name, code, short: d.get('short').trim(), items: d.getAll('items'), single: d.get('single') === 'y', prices: p }; if (i < 0) D.set.centers.push(o); else { const old = D.set.centers[i].name; D.set.centers[i] = o; if (old !== name) for (const c of D.clients.filter((x) => x.center === old)) await save('clients', { ...c, center: name }); } await putSet(); toast('已儲存'); vSet(); };
-    const del = $('[data-del]', f); if (del) del.onclick = async () => { const c = D.set.centers[+f.dataset.c]; if (D.clients.some((x) => x.center === c.name)) return toast('還有客戶在這間，不能刪除'); if (!confirm(`刪除 ${c.name}？`)) return; D.set.centers.splice(+f.dataset.c, 1); await putSet(); vSet(); };
+    f.onsubmit = async (e) => { e.preventDefault(); const d = new FormData(f), i = +f.dataset.c, p = parseTiers(d.get('prices')), name = d.get('name').trim(), code = d.get('code').trim().toUpperCase(); if (!name || !/^[A-Z]{1,4}$/.test(code)) return toast('名稱必填，代碼用 1 到 4 個英文字母'); if (!p) return toast('價格請寫成 1=3000，3=9000'); if (D.set.centers.some((x, n) => n !== i && (x.name === name || x.code === code))) return toast('名稱或代碼重複了'); const o = { name, code, short: d.get('short').trim(), items: d.getAll('items'), single: d.get('single') === 'y', prices: p }; if (i < 0) D.set.centers.push(o); else { const old = D.set.centers[i].name; D.set.centers[i] = o; if (old !== name) for (const c of D.clients.filter((x) => x.courses.some((k) => k.center === old))) await save('clients', syncCourses({ ...c, courses: c.courses.map((k) => (k.center === old ? { ...k, center: name } : k)) })); } await putSet(); toast('已儲存'); vSet(); };
+    const del = $('[data-del]', f); if (del) del.onclick = async () => { const c = D.set.centers[+f.dataset.c]; if (D.clients.some((x) => x.courses.some((k) => k.center === c.name))) return toast('還有客戶在這間，不能刪除'); if (!confirm(`刪除 ${c.name}？`)) return; D.set.centers.splice(+f.dataset.c, 1); await putSet(); vSet(); };
   });
 }
 const cform = (c, i) => `<form data-c="${i}" style="margin-top:10px">${field('name', '名稱', c.name)}<div class="grid2">${field('code', '編號代碼', c.code, 'text', 'placeholder="例如 AE" autocapitalize="characters"')}${field('short', 'LINE 簡字', c.short)}</div><fieldset><legend>有哪些課程</legend>${pick('items', Object.keys(ITEMS), c.items, true)}</fieldset>${field('prices', '價格（堂數=總價）', tierText(c.prices), 'text', 'placeholder="1=3000，3=9000"')}${yn('single', '可以單堂加購', c.single ? 'y' : 'n')}<div class="grid2"><button class="dark">儲存</button>${i >= 0 ? '<button type="button" class="danger" data-del>刪除</button>' : ''}</div></form>`;
@@ -565,7 +601,7 @@ const cform = (c, i) => `<form data-c="${i}" style="margin-top:10px">${field('na
 async function render() {
   stopCam(); urls.forEach((u) => URL.revokeObjectURL(u)); urls = [];
   const [v, ...a] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent); scrollTo(0, 0);
-  const R = { '': vHome, clients: vClients, new: () => vForm(), edit: vForm, c: vClient, up: vUp, plan: vPlan, s: vSession, cam: vCam, cmp: vCmp, edit2: vCmpEdit, backup: vBackup, set: vSet };
+  const R = { '': vHome, clients: vClients, new: () => vForm(), sedit: vSessEdit, edit: vForm, c: vClient, up: vUp, plan: vPlan, s: vSession, cam: vCam, cmp: vCmp, edit2: vCmpEdit, backup: vBackup, set: vSet };
   try { await (R[v] || vHome)(...a); } catch (e) { console.error(e); app.innerHTML = `${head('這一頁打不開', '#/')}<div class="warn">${esc(e.message)}</div>`; }
 }
 addEventListener('hashchange', render);

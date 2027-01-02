@@ -50,6 +50,19 @@ function upsell(center, n, amount, today, left) {
 const order = (a, b) => (a.date + (a.time || '') + a.id < b.date + (b.time || '') + b.id ? -1 : 1);
 const nth = (s, all) => all.filter((x) => x.cid === s.cid && x.item === s.item).sort(order).findIndex((x) => x.id === s.id) + 1;
 const left = (c, all) => c.lessons - (c.prior || 0) - all.filter((x) => x.cid === c.id).length;
+// 一位客戶可以有多筆課程。舊資料只有一筆，打開時自動轉成清單；客戶身上的堂數與金額都由清單加總
+function syncCourses(c) {
+  if (!Array.isArray(c.courses) || !c.courses.length) c.courses = [{ id: 'c1', center: c.center, items: [], buy: c.buy || '', first: c.first || '', lessons: c.lessons, amount: c.amount, got: '', prior: c.prior || 0, pay: c.pay || '', last5: c.last5 || '' }];
+  const k = c.courses, z = k[k.length - 1];
+  return Object.assign(c, { center: z.center, lessons: k.reduce((a, x) => a + x.lessons, 0), amount: k.reduce((a, x) => a + x.amount, 0), prior: k[0].prior || 0 });
+}
+// 依日期把服務紀錄分到各筆課程，算出已排堂數和實際拿到金額（課程有填就用課程的，沒填就加總各堂）
+function courseSum(c, all) {
+  const out = c.courses.map((k) => ({ k, used: k.prior || 0, list: [], got: null })); let i = 0;
+  for (const s of all.filter((x) => x.cid === c.id).sort(order)) { while (i < out.length - 1 && out[i].used >= out[i].k.lessons) i++; out[i].used++; out[i].list.push(s); }
+  for (const x of out) { const g = x.list.filter((s) => s.got !== undefined && s.got !== ''); x.got = x.k.got !== '' && x.k.got !== undefined ? +x.k.got : g.length ? g.reduce((a, s) => a + +s.got, 0) : null; }
+  return out;
+}
 const phases = (s) => (s.before ? ['before', 'after'] : ['after']);
 const shotsOf = (item) => [...ITEMS[item].angles, ...ITEMS[item].sizes];
 const pkey = (sid, phase, shot) => [sid, phase, shot].join('|');
@@ -58,7 +71,7 @@ const needKeys = (s) => phases(s).flatMap((p) => shotsOf(s.item).map((x) => pkey
 const baseline = (s, all) => all.filter((x) => x.cid === s.cid && x.item === s.item && x.before && (x.id === s.id || order(x, s) < 0)).sort(order)[0] || null;
 
 const CN = '一二三四五六七八九十';
-const lineName = (c, center, prefix) => `${prefix || ''}${c.lessons <= 10 ? CN[c.lessons - 1] || '' : c.lessons}${ymd(c.first)}${center?.short || ''}${c.room || ''}${c.name}${c.birth ? c.birth.slice(5).replace('-', '') : ''}`;
+const lineName = (c, center, prefix, k = c.courses?.at(-1) || c) => `${prefix || ''}${k.lessons <= 10 ? CN[k.lessons - 1] || '' : k.lessons}${ymd(k.first || c.courses?.map((x) => x.first).filter(Boolean).at(-1))}${center?.short || ''}${c.room || ''}${c.name}${c.birth ? c.birth.slice(5).replace('-', '') : ''}`;
 function nextId(code, clients) {
   const nums = clients.filter((c) => c.id.startsWith(code) && /^\d+$/.test(c.id.slice(code.length))).map((c) => +c.id.slice(code.length));
   return code + String(Math.max(0, ...nums) + 1).padStart(3, '0');
@@ -126,4 +139,4 @@ function nameTime(name) {
   const m = String(name).match(/(?:^|\D)(20\d\d)[-_]?(\d\d)[-_]?(\d\d)[-_ ](\d\d)[-_.]?(\d\d)[-_.]?(\d\d)/); if (!m) return 0;
   const [, y, mo, da, h, mi, se] = m.map(Number); return mo >= 1 && mo <= 12 && da >= 1 && da <= 31 && h < 24 && mi < 60 && se < 60 ? new Date(y, mo - 1, da, h, mi, se).getTime() : 0;
 }
-if (typeof module !== 'undefined') module.exports = { ITEMS, listPrice, upsell, nth, left, baseline, lineName, nextId, days, addMin, makeZip, readZip, crc32, photoName, needKeys, exifTime, nameTime };
+if (typeof module !== 'undefined') module.exports = { ITEMS, listPrice, upsell, nth, left, baseline, lineName, nextId, days, addMin, makeZip, readZip, crc32, photoName, needKeys, exifTime, nameTime, syncCourses, courseSum };
